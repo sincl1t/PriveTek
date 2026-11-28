@@ -1,5 +1,6 @@
-"""Conservative report summaries: uncertain results never count as completed."""
+"""Conservative report summaries with mutually exclusive source-check counts."""
 from report_data import leakcheck_breach_summary, prepare
+from report_overview import from_checks, summarize as snapshot_counts
 
 
 def breach_count_lines(data):
@@ -19,13 +20,14 @@ def breach_count_lines(data):
 def insights(data):
     data = prepare(data)
     checks = data.get('checks', [])
-    count = lambda states: sum(c.get('status') in states for c in checks)
-    completed = count({'found', 'not_found'})
-    uncertain = count({'possible', 'unknown'})
-    unavailable = count({'unavailable'})
-    skipped = count({'skipped', 'disabled'})
-    found = count({'found'})
-    possible = count({'possible'})
+    counts = snapshot_counts(data.get('identity_resolution')) if data.get('identity_only') else None
+    counts = counts or from_checks(checks)
+    completed = counts['found'] + counts['not_found']
+    uncertain = counts['uncertain']
+    unavailable = counts['unavailable']
+    skipped = counts['skipped'] + counts['disabled']
+    found = counts['found']
+    possible = counts['possible']
     breaches = data.get('email_breach') or []
     avatars = sum(c.get('kind') == 'avatar' and c.get('status') == 'found' for c in checks)
     profiles = sum(c.get('kind') == 'username' and c.get('status') == 'found' for c in checks)
@@ -37,32 +39,29 @@ def insights(data):
         outcome = 'Найден публичный профиль по username. Совпадение имени не подтверждает личность владельца.'
     elif avatars:
         outcome = 'Найден публичный аватар. Это открытая информация, а не свидетельство утечки. Проверки регистраций и утечек смотрите отдельно.'
+    elif found:
+        outcome = 'В проверках получены находки. Сверьте их принадлежность и подробности в карточках источников.'
     else:
         outcome = 'В завершённых проверках находок нет. Неполное покрытие не позволяет считать данные защищёнными.'
     summary = [outcome,
-               f'Проверок в отчёте: {len(checks)}. С определённым результатом: {completed}.',
-               f'Неопределённых: {uncertain}. Недоступных: {unavailable}. Пропущено или отключено: {skipped}.',
-               *breach_count_lines(data),
-               f'Возможных регистраций: {possible}. Публичных аватаров: {avatars}. Публичных профилей: {profiles}.']
+               f'Проверок в отчёте: {counts["total"]}.',
+               f'Проверки с находками: {found}. Возможные совпадения: {possible}. Без находок: {counts["not_found"]}.',
+               f'Недоступные проверки: {unavailable}. Неопределённые ответы: {uncertain}. Пропущено: {counts["skipped"]}. Отключено: {counts["disabled"]}.',
+               *breach_count_lines(data)]
+    if not data.get('identity_only'):
+        summary.append(f'Публичных аватаров: {avatars}. Публичных профилей: {profiles}.')
     from analysis_layer import analyze
-    active = [item for item in analyze(data)['items'] if item['priority'] != 'excluded']
-    active_categories = {item['category'] for item in active}
+    from finding_advice import for_analysis_item
+    order = {'high': 0, 'review': 1, 'informational': 2}
+    active = sorted((item for item in analyze(data)['items'] if item['priority'] != 'excluded'),
+                    key=lambda item: order[item['priority']])
     actions = []
-    if found and breaches and 'breach' in active_categories:
-        classes = {v for item in active if item['category']=='breach' for v in item['classes']}
-        if 'password' in classes:
-            actions.append('Если пароль в затронутом сервисе не менялся после утечки, замените его. Замените также совпадающие пароли в других аккаунтах.')
-        else:
-            actions.append('Откройте затронутые сервисы напрямую и проверьте уведомления о безопасности. Состав утечки приведён в разделе об утечках; утечка пароля не предполагается автоматически.')
-        actions.append('Включите двухфакторную защиту в затронутых аккаунтах и проверьте активные сеансы.')
-        actions.append('Остерегайтесь писем, использующих сведения из утечки: открывайте сервисы напрямую, а не по ссылкам из неожиданных сообщений.')
-    if profiles and 'public_profile' in active_categories:
-        actions.append('Проверьте ссылки на найденные профили: одинаковый username может принадлежать разным людям.')
-    if possible and 'registration_signal' in active_categories:
-        actions.append('Возможные регистрации проверьте самостоятельно в своих аккаунтах. Косвенный признак не подтверждает владельца.')
-    if avatars and 'public_avatar' in active_categories:
-        actions.append('Если вы не хотите связывать email с публичным аватаром, проверьте настройки своего Gravatar. PriveTek не удаляет изображения автоматически.')
-    if not completed or unavailable or uncertain or skipped:
+    for item in active:
+        for step in for_analysis_item(item)['steps']:
+            line = item['source'] + ': ' + step
+            if line not in actions:
+                actions.append(line)
+    if not completed or unavailable or uncertain or possible or skipped:
         actions.append('Недоступные и неопределённые проверки не означают отсутствия данных. Для самостоятельной проверки утечек откройте https://haveibeenpwned.com/ .')
     if not actions:
         actions.append('Продолжайте использовать уникальные пароли и двухфакторную защиту: отсутствие находок не гарантирует безопасность.')

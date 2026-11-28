@@ -113,16 +113,20 @@ def decide(snapshot, item_id, decision):
 
 
 def coverage(checks):
+    from report_data import prepare
+    from report_overview import from_checks
+    checks = prepare({'checks': checks})['checks']
     groups = {'found':'completed', 'possible':'completed', 'not_found':'completed',
               'unknown':'inconclusive', 'unavailable':'unavailable', 'skipped':'skipped', 'disabled':'disabled'}
     counts = dict.fromkeys(['completed','inconclusive','unavailable','skipped','disabled'], 0)
     entries = []
     for row in checks[:100]:
         state = row.get('status', 'unknown')
-        if state not in groups:
+        if not isinstance(state, str) or state not in groups:
             state = 'unknown'
         counts[groups[state]] += 1
         entries.append(dict(source=str(row.get('source','Источник'))[:80], kind=str(row.get('kind',''))[:20],
             status=state, reason=str(row.get('reason',''))[:1000],
             query_username=str(row.get('query_username',''))[:64], checked_at=row.get('checked_at')))
-    return dict(counts=counts, entries=entries, omitted=max(0,len(checks)-100))
+    return dict(counts=counts, entries=entries, omitted=max(0,len(checks)-100),
+                check_summary=from_checks(checks))

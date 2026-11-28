@@ -21,6 +21,7 @@ REASONS = {
  'public_avatar':'Публичный аватар сам по себе не является утечкой.',
  'indirect_registration':'Косвенный признак регистрации требует самостоятельного подтверждения.',
  'conflicting_observations':'Наблюдения источника противоречат друг другу. Автоматический вывод не сделан.',
+ 'ownership_conflict':'Для одного и того же публичного профиля сохранены разные отметки принадлежности. Сначала согласуйте эти отметки; общий владелец автоматически не выбран.',
  'excluded_by_user':'Вы отметили результат как «Не моё». Факт источника сохранён, персональная рекомендация исключена.'}
 
 
@@ -101,19 +102,53 @@ def class_aliases(fields):
     return {CLASS_ALIASES[field] for field in fields if isinstance(field, str) and field in CLASS_ALIASES}
 
 
+def finding_link_id(finding):
+    """Map a graph node to its exact source/account group, independent of query.
+
+    A multi-username graph node includes a query identifier in its ID, whereas
+    analysis groups one canonical public profile once. Only canonical URLs may
+    unify those references; matching a source name or a nickname is not enough.
+    """
+    if not isinstance(finding, dict):
+        return None
+    source, kind = finding.get('source'), finding.get('kind')
+    if not isinstance(source, str) or not isinstance(kind, str) or kind not in {'breach', 'email', 'phone', 'username', 'avatar'}:
+        return None
+    profile = canonical_profile(source, finding.get('profile_url')) if kind == 'username' else None
+    if kind == 'username' and not profile:
+        return None
+    return key([source, kind, profile])
+
+
+def _ownership_decisions(findings):
+    decisions = {}
+    for finding in findings if isinstance(findings, list) else []:
+        link_id = finding_link_id(finding)
+        if link_id is None:
+            continue
+        decision = finding.get('decision', 'unreviewed')
+        if decision not in ('mine', 'not_mine', 'unreviewed'):
+            decision = 'unreviewed'
+        decisions.setdefault(link_id, set()).add(decision)
+    return decisions
+
+
 def analyze(data):
     resolution = data.get('identity_resolution') or {}
     basis = deepcopy(resolution.get('analysis_basis')) if resolution.get('analysis_basis',{}).get('version') == VERSION else make_basis(data)
-    decisions = {item['id']:item.get('decision','unreviewed') for item in resolution.get('findings',[])}
+    decisions = _ownership_decisions(resolution.get('findings', []))
     items=[]
     for group in basis['groups']:
         item = dict(group)
-        ownership = decisions.get(item['link_id'],'unreviewed')
-        if ownership not in {'mine','not_mine','unreviewed'}:
-            ownership = 'unreviewed'
+        choices = decisions.get(item['link_id'], set())
+        ownership_conflict = len(choices) > 1
+        ownership = next(iter(choices)) if len(choices) == 1 else 'unreviewed'
         item['ownership'] = ownership
+        item['ownership_conflict'] = ownership_conflict
         if item['conflict']:
             priority, reason = 'review','conflicting_observations'
+        elif ownership_conflict:
+            priority, reason = 'review','ownership_conflict'
         elif item['category'] == 'breach':
             if item.get('record_password_category'):
                 priority, reason = 'high','password_record'

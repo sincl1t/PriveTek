@@ -47,19 +47,63 @@ function buildReportProgress(job) {
   return block;
 }
 
-function buildReportOverview(summary) {
-  if (!summary || typeof summary !== 'object') return reportUiText('p', 'small report-summary-unavailable', 'Краткая сводка для этой проверки недоступна. Подробности могут быть в сохранённом PDF.');
-  const number = name => Number.isSafeInteger(summary[name]) && summary[name] >= 0 ? summary[name] : 0;
-  const block = reportUiText('section', 'report-overview', '');
+function buildReportOverview(summary, {compact = false} = {}) {
+  const keys = ['found', 'possible', 'not_found', 'unavailable', 'uncertain', 'skipped', 'disabled'];
+  const validNumber = value => Number.isSafeInteger(value) && value >= 0;
+  const valid = summary && typeof summary === 'object' && [...keys, 'total', 'omitted'].every(key => validNumber(summary[key]));
+  const recorded = valid ? keys.reduce((sum, key) => sum + summary[key], 0) : NaN;
+  if (!valid || !Number.isSafeInteger(recorded) || recorded + summary.omitted !== summary.total) return reportUiText('p', 'small report-summary-unavailable', 'Краткая сводка для этой проверки недоступна. Подробности могут быть в сохранённом PDF.');
+  const number = name => summary[name];
+  const block = reportUiText('section', 'report-overview' + (compact ? ' report-overview-compact' : ''), '');
   block.setAttribute('aria-label', 'Краткая сводка проверки');
   const stats = reportUiText('dl', 'report-overview-stats', '');
-  for (const [key, label] of [['found', 'С находками'], ['possible', 'Возможные совпадения'], ['unavailable', 'Недоступные проверки']]) {
+  for (const [key, label] of [['found', 'Проверки с находками'], ['possible', 'Возможные совпадения'], ['unavailable', 'Недоступные проверки']]) {
     const item = reportUiText('div', '', '');
     item.append(reportUiText('dt', '', label), reportUiText('dd', '', String(number(key))));
     stats.append(item);
   }
-  block.append(stats, reportUiText('p', 'small', 'Без находок: ' + number('not_found') + ' · Без точного ответа: ' + number('uncertain') + ' · Пропущено или отключено: ' + (number('skipped') + number('disabled')) + '.'));
-  block.append(reportUiText('p', 'small report-overview-note', 'Счётчики относятся к проверкам источников. Совпадение не доказывает владельца или угрозу.'));
-  if (number('omitted')) block.append(reportUiText('p', 'small', 'Проверок вне сохранённой сводки: ' + number('omitted') + '. Полный состав смотрите в PDF.'));
+  block.append(stats);
+  if (!compact) {
+    block.append(reportUiText('p', 'small', 'Без находок: ' + number('not_found') + ' · Неопределённые ответы: ' + number('uncertain') + ' · Пропущено: ' + number('skipped') + ' · Отключено: ' + number('disabled') + '.'));
+    block.append(reportUiText('p', 'small report-overview-note', 'Счётчики относятся к проверкам источников, а не к числу людей или утечек. Возможные совпадения и неопределённые ответы считаются отдельно. Совпадение не доказывает владельца или угрозу.'));
+  }
+  if (number('omitted')) block.append(reportUiText('p', 'small', 'Частичная сводка. Проверок вне сохранённой сводки: ' + number('omitted') + '. Полный состав смотрите в исходном PDF.'));
+  return block;
+}
+
+function buildReportDetails(job, expanded) {
+  const details = reportUiText('details', 'job-details', '');
+  details.open = typeof expanded === 'boolean' ? expanded : ['accepted', 'searching', 'generating_report', 'sending'].includes(job.status);
+  details.append(reportUiText('summary', '', 'Подробнее о проверке'));
+  const body = reportUiText('div', 'job-details-body', '');
+  body.append(buildReportProgress(job));
+  if (job.summary) body.append(buildReportOverview(job.summary));
+  body.append(reportUiText('p', 'small report-archive-note', 'Сводка отражает сохранённые результаты. Ранее созданный исходный PDF сохраняет прежнее оформление и группировку показателей; ваши новые отметки доступны в карточке находок и PDF с отметками.'));
+  details.append(body);
+  return details;
+}
+
+function buildFindingNextSteps(item) {
+  const block = reportUiText('section', 'finding-next-steps', '');
+  block.setAttribute('aria-label', 'Следующие шаги по находке');
+  if (item.decision === 'not_mine') {
+    block.append(reportUiText('h4', '', 'Исключено из ваших действий'));
+    block.append(reportUiText('p', '', 'Вы отметили результат как «Не моё». Персональные рекомендации скрыты; сведения источника сохранены.'));
+    return block;
+  }
+  const advice = item.next_steps;
+  if (!advice || typeof advice !== 'object') {
+    block.append(reportUiText('h4', '', 'Сначала проверьте принадлежность'));
+    block.append(reportUiText('p', '', 'Сверьте сведения с собственными аккаунтами и отметьте «Моё», «Не моё» или «Не уверен». Совпадение само по себе не подтверждает владельца.'));
+    return block;
+  }
+  const title = typeof advice.title === 'string' ? advice.title.slice(0, 150) : 'Следующий шаг';
+  block.append(reportUiText('h4', '', title));
+  if (typeof advice.text === 'string' && advice.text) block.append(reportUiText('p', '', advice.text.slice(0, 600)));
+  if (Array.isArray(advice.steps)) {
+    const list = reportUiText('ul', '', '');
+    for (const step of advice.steps.filter(step => typeof step === 'string' && step).slice(0, 4)) list.append(reportUiText('li', '', step.slice(0, 600)));
+    if (list.children.length) block.append(list);
+  }
   return block;
 }

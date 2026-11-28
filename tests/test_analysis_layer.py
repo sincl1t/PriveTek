@@ -107,3 +107,78 @@ def test_bad_provider_schema_does_not_produce_password_claim():
          'email_breach':[{'source':'HIBP','name':'Synthetic','data_classes':None}]}
     result=a.analyze(raw)
     assert len(result['items'])==1 and result['items'][0]['priority']=='review'
+
+
+def shared_profile_report():
+    raw = {'checks': [dict(source='GitHub', kind='username', status='found',
+                           query_username=username, profile_url='https://github.com/example' + suffix)
+                      for username, suffix in [('example', ''), ('alternate', '/')]]}
+    raw['identity_resolution'] = identity.build(raw, 'owner@example.com', username='example',
+                                               additional_usernames=['alternate'])
+    raw['identity_resolution']['analysis_basis'] = a.analyze(raw)['basis']
+    assert len(raw['identity_resolution']['findings']) == 2
+    assert len(raw['identity_resolution']['analysis_basis']['groups']) == 1
+    return raw
+
+
+@pytest.mark.parametrize('decision,priority', [
+    ('not_mine', 'excluded'), ('mine', 'informational'), ('unreviewed', 'review')])
+def test_multi_username_identical_decisions_apply_to_exact_canonical_profile(decision, priority):
+    raw = shared_profile_report()
+    for finding in raw['identity_resolution']['findings']:
+        finding['decision'] = decision
+    before = deepcopy(raw)
+    item = a.analyze(raw)['items'][0]
+    assert item['ownership'] == decision and item['priority'] == priority
+    assert not item['ownership_conflict']
+    assert item['evidence'] == 'source_match' and not item['conflict']
+    assert raw == before
+    if decision == 'not_mine':
+        assert not any(line.startswith('GitHub:') for line in insights(raw)[1])
+
+
+@pytest.mark.parametrize('decisions', [
+    ('not_mine', 'mine'), ('not_mine', 'unreviewed'), ('mine', 'unreviewed')])
+def test_mixed_marks_do_not_infer_shared_owner_or_change_source_evidence(decisions):
+    raw = shared_profile_report()
+    for finding, decision in zip(raw['identity_resolution']['findings'], decisions):
+        finding['decision'] = decision
+    item = a.analyze(raw)['items'][0]
+    assert item['ownership'] == 'unreviewed' and item['ownership_conflict']
+    assert item['priority'] == 'review' and item['reason_code'] == 'ownership_conflict'
+    assert item['evidence'] == 'source_match' and not item['conflict']
+    assert 'разные отметки принадлежности' in a.lines(a.analyze(raw))[0]
+    actions = ' '.join(insights(raw)[1])
+    assert 'Сверьте ссылку и свои отметки' in actions
+    assert 'настройки своего профиля' not in actions and 'замените' not in actions
+
+
+def test_different_canonical_profiles_do_not_share_decisions_despite_same_source():
+    raw = shared_profile_report()
+    raw['checks'][1]['profile_url'] = 'https://github.com/alternate'
+    raw['identity_resolution'] = identity.build(raw, 'owner@example.com', username='example',
+                                               additional_usernames=['alternate'])
+    raw['identity_resolution']['analysis_basis'] = a.analyze(raw)['basis']
+    raw['identity_resolution']['findings'][0]['decision'] = 'not_mine'
+    raw['identity_resolution']['findings'][1]['decision'] = 'mine'
+    items = a.analyze(raw)['items']
+    assert len(items) == 2 and {item['ownership'] for item in items} == {'not_mine', 'mine'}
+    assert all(not item['ownership_conflict'] for item in items)
+
+
+def test_multi_username_exclusion_is_consistent_in_pdf_summary_and_priority(tmp_path):
+    from pypdf import PdfReader
+    from pdf_gen import create_report
+    raw = shared_profile_report()
+    for finding in raw['identity_resolution']['findings']:
+        finding['decision'] = 'not_mine'
+    text = ' '.join(page.extract_text() for page in PdfReader(create_report(raw, tmp_path)).pages)
+    assert 'Исключено по вашей отметке' in text
+    assert 'Откройте публичный профиль и сравните' not in text
+    assert 'Откройте настройки своего профиля' not in text
+
+
+@pytest.mark.parametrize('url', ['https://evil.example/example', None, 'http://github.com/example'])
+def test_matching_username_node_requires_canonical_source_owned_profile(url):
+    finding = dict(source='GitHub', kind='username', profile_url=url, decision='mine')
+    assert a.finding_link_id(finding) is None

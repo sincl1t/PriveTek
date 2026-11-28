@@ -228,28 +228,19 @@
   }
 
   function advice() {
-    const kinds = new Set(snapshot.findings.filter(item => item.decision !== 'not_mine').map(item => item.kind));
     const reply = bubble('Что делать дальше');
-    if (kinds.has('breach')) reply.append(textEl('p', '', 'Откройте затронутые сервисы напрямую. Проверьте состав и дату утечки в PDF. Если скомпрометированный пароль ещё используется, замените его и все повторяющиеся пароли. Включите двухфакторную защиту.'));
-    if (kinds.has('username')) reply.append(textEl('p', '', 'Сверьте найденные профили со своими. Отметьте принадлежность и проверьте настройки публичности.'));
-    if (kinds.has('email') || kinds.has('phone')) reply.append(textEl('p', '', 'Признак регистрации проверьте в собственном аккаунте соответствующего сервиса. Он не подтверждает личность владельца.'));
-    if (kinds.has('avatar')) reply.append(textEl('p', '', 'Проверьте публичность аватара и связь изображения с почтой в Gravatar.'));
+    for (const item of snapshot.findings) {
+      reply.append(textEl('h3', '', item.title), buildFindingNextSteps(item));
+    }
+    if (!snapshot.findings.length) reply.append(textEl('p', '', 'Находок для персональных действий нет. Посмотрите ограничения проверки: недоступный источник не подтверждает отсутствие данных.'));
     reply.append(textEl('p', '', 'Используйте уникальные пароли и двухфакторную защиту. Недоступные источники и отсутствие совпадений ограничивают выводы проверки.'));
     log.scrollTop = log.scrollHeight;
   }
 
   function renderSummary() {
     step = 'done';
-    const entries = snapshot.coverage?.entries || [];
-    const counts = snapshot.coverage?.counts || {};
-    const confirmed = entries.filter(item => item.status === 'found').length;
-    const possible = entries.filter(item => item.status === 'possible').length;
     const reply = bubble('Разбор проверки готов');
-    reply.append(textEl('p', '', 'Проверок с находками: ' + confirmed + '. Возможных совпадений: ' + possible + '.'));
-    reply.append(textEl('p', '', 'Завершено: ' + (counts.completed || 0) +
-      '. Неопределённых: ' + (counts.inconclusive || 0) +
-      '. Недоступных: ' + (counts.unavailable || 0) +
-      '. Пропущено или отключено: ' + ((counts.skipped || 0) + (counts.disabled || 0)) + '.'));
+    reply.append(buildReportOverview(snapshot.check_summary));
     for (const item of snapshot.findings) {
       reply.append(textEl('p', '', item.title));
       if (item.profile_url) {
@@ -257,6 +248,7 @@
         link.href = item.profile_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
         reply.append(link);
       }
+      reply.append(buildFindingNextSteps(item));
     }
     reply.append(textEl('p', 'small', 'Сопоставление с запросом не подтверждает владельца. Полнота охвата ограничена подключёнными источниками.'));
     if (snapshot.omitted || snapshot.coverage?.omitted) reply.append(textEl('p', '', 'Часть результатов показана только в PDF.'));
@@ -276,7 +268,6 @@
     input.inputMode = 'text';
     input.placeholder = 'Например, что делать дальше?';
     $('report-chat-label').textContent = 'Уточняющий вопрос';
-    advice();
   }
 
   form.onsubmit = event => {

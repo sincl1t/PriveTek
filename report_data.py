@@ -36,18 +36,22 @@ def prepare(data):
     SOURCE_URLS.update({row[0]: row[1] for row in SOURCES + DISCOVERY_SOURCES})
     SOURCE_URLS['LeakCheck'] = 'https://leakcheck.io/'
     result = deepcopy(data)
+    # Missing presentation defaults and their explicit values are the same
+    # observation. Normalize them before deduplication so prepare is idempotent
+    # across the search, saved snapshot and PDF pipelines.
+    for check in result.get('checks', []):
+        source = check.get('source')
+        check.setdefault('source_url', SOURCE_URLS.get(source, '') if isinstance(source, str) else '')
+        check.setdefault('checked_at', None)
+        check.setdefault('profile_url', None)
+        check.setdefault('reason', '')
+        check.setdefault('status', 'unknown')
     removed = 0
     for key in ('checks', 'email_breach'):
         if isinstance(result.get(key), list):
             original = result[key]
             result[key] = unique_records(original)
             removed += len(original) - len(result[key])
-    for check in result.get('checks', []):
-        check.setdefault('source_url', SOURCE_URLS.get(check.get('source'), ''))
-        check.setdefault('checked_at', None)
-        check.setdefault('profile_url', None)
-        check.setdefault('reason', '')
-        check.setdefault('status', 'unknown')
     result['schema_version'] = 1
     result['duplicates_removed'] = result.get('duplicates_removed', 0) + removed
     return result
