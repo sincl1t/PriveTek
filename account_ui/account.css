@@ -576,3 +576,49 @@ body.account-ready {
 #account-panel-subscriptions .button:disabled{opacity:.55}
 
 #phone-manage{background:#101e30;color:#d8e6f8;border:1px solid #344961;border-radius:20px;margin-bottom:24px}#phone-manage .security-content{padding:24px}#phone-login{margin:18px 0}#phone-login summary,#phone-manage summary{cursor:pointer;padding:12px 0}#phone-login form,#phone-manage form{margin:16px 0}#phone-login input,#phone-manage input{max-width:100%}
+
+/* Choose a check without starting a request. */
+.search-mode-chooser { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin:0 0 26px; }
+.search-mode-card { display:flex; flex-direction:column; gap:11px; width:100%; padding:22px; border:1px solid #345474; border-radius:16px; background:linear-gradient(145deg,#14283b,#0e1926); color:#eaf4ff; text-align:left; font:inherit; cursor:pointer; min-width:0; }
+.search-mode-card:hover:not(:disabled),.search-mode-card[aria-pressed="true"] { border-color:#98cfff; background:linear-gradient(145deg,#244967,#11263d); box-shadow:0 0 0 1px #98cfff44; }
+.search-mode-card strong { font-size:21px; font-weight:650; line-height:1.25; }
+.search-mode-card > span:not(.search-mode-label) { line-height:1.55; font-size:14px; color:#c1d1e1; }
+.search-mode-card .search-mode-label { font-size:11px; text-transform:uppercase; letter-spacing:1px; font-weight:750; color:#95ccff; }
+.search-mode-card .search-mode-meta { margin-top:auto; padding-top:10px; color:#9fc9ee; }
+.search-mode-card:disabled { opacity:.58; cursor:default; }
+.search-mode-card:focus-visible { outline:3px solid #b7e0ff; outline-offset:4px; }
+.search-mode-intro { margin:12px 0 20px; }
+.search-mode-intro h3 { font-size:23px; margin:0 0 8px; }
+.search-mode-intro p { margin:0; line-height:1.6; color:#afc3d7; }
+.search-mode-intro .text-button { display:inline; padding:0; text-decoration:underline; color:#abd8ff; }
+/* History counts are checks, not people or risk scores. */
+.report-overview { margin-top:14px; padding:16px; border:1px solid #30465b; border-radius:12px; background:#0b1724; }
+.report-overview-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin:0 0 10px; }
+.report-overview-stats div { display:flex; flex-direction:column-reverse; gap:6px; min-width:0; }
+.report-overview-stats dt { font-size:12px; line-height:1.4; color:#afc3d7; }
+.report-overview-stats dd { font-size:27px; line-height:1; margin:0; color:#dfedff; }
+.report-overview p { margin:8px 0 0; line-height:1.5; }
+.report-overview-note,.report-summary-unavailable { color:#a5b5ca; }
+.report-progress { margin-top:12px; }
+.report-progress-caption { color:#c4d9ef; margin:0 0 12px; line-height:1.5; font-size:14px; }
+.report-progress-steps { list-style:none; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; padding:0; margin:0; }
+.report-progress-steps li { display:flex; flex-direction:column; gap:5px; min-width:0; border-top:2px solid #304154; padding:9px 0 0; }
+.report-progress-steps li[data-state="done"] { border-color:#79bca9; }
+.report-progress-steps li[data-state="active"] { border-color:#9dcfff; }
+.report-step-number { font-size:10px; color:#849eb9; }
+.report-step-label { font-size:12px; color:#b5c9dc; line-height:1.4; }
+.report-step-value { font-size:11px; color:#94abc0; line-height:1.4; }
+[data-state="done"] .report-step-value { color:#9ddcc7; }
+[data-state="active"] .report-step-value { color:#c0e0ff; }
+.report-mail-note { color:#9fb6cc; margin:10px 0 0; line-height:1.5; }
+.account-ready .job { grid-template-columns:38px minmax(0,1fr); }
+.account-ready .job-actions { grid-column:2; justify-content:flex-start; margin-top:12px; }
+.report-download-notice { position:fixed; z-index:2100; bottom:20px; left:50%; transform:translateX(-50%); width:min(680px,calc(100% - 32px)); pointer-events:none; }
+.report-download-notice .message { margin:0; padding:16px 20px; box-shadow:0 8px 30px #0008; pointer-events:auto; border:1px solid #548272; }
+.report-download-notice .message.error { border-color:#c07789; }
+[data-report-download][aria-disabled="true"] { cursor:progress; opacity:.65; }
+@media(max-width:900px){.search-mode-card{padding:18px;}.report-progress-steps{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:600px){.search-mode-chooser{grid-template-columns:minmax(0,1fr);}.search-mode-card strong{font-size:20px;}.account-ready .job{grid-template-columns:minmax(0,1fr);}.account-ready .job-icon{display:none;}.account-ready .job-actions{grid-column:1;}.report-overview{padding:13px;}.report-overview-stats{gap:10px;}.report-overview-stats dd{font-size:24px;}.report-download-notice{bottom:12px;}.report-progress-steps{gap:10px;}}
+.report-download-notice .message { padding-right:48px; }
+.report-download-dismiss { position:absolute; right:8px; top:8px; width:32px; height:32px; padding:0; border:0; border-radius:8px; color:#e5effb; background:#0d1a2a; cursor:pointer; pointer-events:auto; }
+.report-download-dismiss:focus-visible { outline:2px solid #b7e0ff; outline-offset:2px; }

@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
+from cryptography.fernet import InvalidToken
 import job_store
 from account_crypto import digest, email_key, password_matches, report_cipher
 
@@ -111,12 +112,24 @@ def list_jobs(owner_key, limit=20, offset=0):
         rows = db.execute('''SELECT j.id,j.status,j.created_at,j.updated_at,
             (r.job_id IS NOT NULL AND r.expires_at > CURRENT_TIMESTAMP) AS report_available,
             r.expires_at AS report_expires_at,
-            (r.identity_ciphertext IS NOT NULL AND r.expires_at > CURRENT_TIMESTAMP) AS identity_available
+            (r.identity_ciphertext IS NOT NULL AND r.expires_at > CURRENT_TIMESTAMP) AS identity_available,
+            CASE WHEN r.expires_at > CURRENT_TIMESTAMP THEN r.identity_ciphertext END AS history_snapshot
             FROM privetek_jobs j JOIN privetek_job_owners o ON o.job_id = j.id
             LEFT JOIN privetek_account_reports r ON r.job_id = j.id
             WHERE o.email_key = %s ORDER BY j.created_at DESC,j.id DESC LIMIT %s OFFSET %s''',
             (owner_key, limit + 1, offset)).fetchall()
-        return dict(items=rows[:limit], has_more=len(rows) > limit, offset=offset)
+    from report_overview import summarize
+    items = rows[:limit]
+    for row in items:
+        encrypted = row.pop('history_snapshot', None)
+        row['summary'] = None
+        if encrypted:
+            try:
+                row['summary'] = summarize(json.loads(report_cipher().decrypt(bytes(encrypted))))
+            except (InvalidToken, ValueError, TypeError, UnicodeError, RecursionError):
+                # A missing/corrupt legacy summary must not hide the owner's history.
+                pass
+    return dict(items=items, has_more=len(rows) > limit, offset=offset)
 
 
 def save_report(job_id, pdf_path, identity=None):
