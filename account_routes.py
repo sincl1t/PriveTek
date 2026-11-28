@@ -537,7 +537,7 @@ def page():
 
 @router.get('/account/assets/{name}', include_in_schema=False)
 def asset(name: str):
-    allowed = {'phone-auth.js':'application/javascript', 'subscription-core.js':'application/javascript', 'subscriptions.js':'application/javascript', 'account-profile.js':'application/javascript', 'account-nav.js':'application/javascript', 'report-chat.js':'application/javascript', 'start.js':'application/javascript', 'landing-handoff.js':'application/javascript', 'account.css': 'text/css', 'account.js': 'application/javascript',
+    allowed = {'report-ui.js':'application/javascript', 'search-modes.js':'application/javascript', 'report-download.js':'application/javascript', 'phone-auth.js':'application/javascript', 'subscription-core.js':'application/javascript', 'subscriptions.js':'application/javascript', 'account-profile.js':'application/javascript', 'account-nav.js':'application/javascript', 'report-chat.js':'application/javascript', 'start.js':'application/javascript', 'landing-handoff.js':'application/javascript', 'account.css': 'text/css', 'account.js': 'application/javascript',
                'brand-logo.png': 'image/png', 'brand-background.jpg': 'image/jpeg',
                'tildasans.woff2': 'font/woff2'}
     if name not in allowed:

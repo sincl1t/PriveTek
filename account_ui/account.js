@@ -208,7 +208,7 @@ async function openDashboard() {
   const ticket=++generation; let user;
   try { user = await api('me'); } catch(error) { if(ticket!==generation)return; throw error; }
   if(ticket!==generation)return; loading=false; csrf=user.csrf_token; userEmail=user.email;
-  $('account-email').textContent=userEmail; $('check-email').value=userEmail; $('auth-view').hidden=true; $('dashboard').hidden=false; document.body.classList.add('account-ready'); document.dispatchEvent(new CustomEvent('account-ready', {detail:{email:userEmail}})); $('logout').hidden=false; offset=0; await Promise.all([loadJobs(true), loadSecurity(), loadMonitor(), loadProfileSearch(user.profile_search_enabled)]); updateDraftNotice();
+  $('account-email').textContent=userEmail; $('check-email').value=userEmail; $('auth-view').hidden=true; $('dashboard').hidden=false; document.body.classList.add('account-ready'); document.dispatchEvent(new CustomEvent('account-ready', {detail:{email:userEmail,profile_search_enabled:user.profile_search_enabled===true}})); $('logout').hidden=false; offset=0; await Promise.all([loadJobs(true), loadSecurity(), loadMonitor(), loadProfileSearch(user.profile_search_enabled)]); updateDraftNotice();
   if(pendingDraft && userEmail.toLowerCase()===pendingDraft.email.toLowerCase() && !draftOffered) {draftOffered=true; openDraftCheck();}
 }
 function textEl(tag, cls, text) { const el=document.createElement(tag); el.className=cls; el.textContent=text; return el; }
@@ -313,10 +313,10 @@ function renderJob(job) {
   const details=textEl('div','',''); const stamp=new Date(job.created_at); const date=Number.isNaN(stamp.getTime()) ? 'Дата не указана' : new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(stamp);
   details.append(textEl('h3','', 'Проверка цифрового следа'));
   const meta=textEl('div','job-meta',''); meta.append(textEl('span','',date)); const pending=activeStatuses.has(job.status); hasActive = hasActive || pending;
-  meta.append(textEl('span','badge'+(pending?' pending':['failed','delivery_unknown'].includes(job.status)?' failed':''),statusLabels[job.status]||'Статус уточняется')); details.append(meta); row.append(details);
+  meta.append(textEl('span','badge'+(pending?' pending':['failed','delivery_unknown'].includes(job.status)?' failed':''),statusLabels[job.status]||'Статус уточняется')); details.append(meta); details.append(buildReportProgress(job)); if(job.summary || !pending) details.append(buildReportOverview(job.summary)); else details.append(textEl('p','small','Сводка появится после сохранения результатов.')); row.append(details);
   const actions=textEl('div','job-actions','');
   if (job.report_available) {
-    const link=textEl('a','button secondary','Скачать PDF ↓'); link.href='/api/account/jobs/'+job.id+'/report'; link.setAttribute('download','PriveTek-report.pdf'); actions.append(link);
+    const link=textEl('button','button secondary','Скачать PDF ↓'); link.type='button'; link.dataset.reportUrl='/api/account/jobs/'+job.id+'/report'; link.setAttribute('data-report-download',''); actions.append(link);
     const remove=textEl('button','text-button','Удалить'); remove.type='button'; remove.onclick=async()=>{ if(!confirm('Удалить сохранённую копию отчёта из кабинета? Письмо с отчётом останется у вас.')) return; remove.disabled=true; try {await api('jobs/'+job.id+'/report',{method:'DELETE'}); await loadJobs(true);} catch(error){handleDashboardError(error); remove.disabled=false;} }; actions.append(remove);
   } else actions.append(textEl('span','report-unavailable',pending?'Отчёт готовится':'PDF недоступен'));
   if(job.identity_available) { const coverage=textEl('button','button secondary','Что проверено'); coverage.type='button'; coverage.onclick=()=>openCoverage(job.id); actions.append(coverage); }
@@ -337,7 +337,7 @@ async function loadJobs(reset=false) {
 $('refresh').onclick=()=>loadJobs(true); $('load-more').onclick=()=>loadJobs(false);
 $('logout').onclick=async()=>{ document.dispatchEvent(new Event('profile-menu-close')); $('logout').disabled=true; try{await api('auth/logout',{method:'POST',body:'{}'}); signedOut('Вы вышли из кабинета.');}catch(error){handleDashboardError(error);}finally{$('logout').disabled=false;} };
 function openCheck(){openAccountTab('reports');draftInForm=null; trackEvent('report_form_open'); message('check-message',''); openDialog('check-dialog'); $('check-dialog').scrollTop=0;}
-$('new-check').onclick=openCheck; $('empty-check').onclick=openCheck; $('close-check').onclick=()=>closeDialog('check-dialog');
+$('new-check').onclick=()=>{document.dispatchEvent(new CustomEvent('account-select-search-mode',{detail:{mode:''}}));}; $('empty-check').onclick=()=>{document.dispatchEvent(new CustomEvent('account-select-search-mode',{detail:{mode:'full'}}));}; $('full-check-form').onclick=openCheck; $('close-check').onclick=()=>closeDialog('check-dialog');
 $('check-form').onsubmit=async event=>{
   event.preventDefault(); if (!validateCheckForm()) { $('check-form').reportValidity(); return; } $('check-submit').disabled=true; message('check-message','');
   try{const data=await api('jobs',{method:'POST',body:JSON.stringify(checkPayload())}); closeDialog('check-dialog'); if(draftInForm) {pendingDraft=null; draftInForm=null; updateDraftNotice();} $('check-form').reset(); resetExtraUsernames(); $('check-email').value=userEmail; await loadJobs(true); message('dashboard-message',data.duplicate?'Эта проверка уже есть в истории.':'Проверка запущена. Статус обновится автоматически.');}
@@ -409,7 +409,7 @@ let identityJob='', identitySnapshot=null, identityBusy=false, identityGeneratio
 function closeIdentity() {
   identityGeneration++; identityJob=''; identitySnapshot=null;
   $('identity-items').textContent = ''; $('identity-summary').textContent='';
-  $('identity-download').removeAttribute('href'); closeDialog('identity-dialog');
+  delete $('identity-download').dataset.reportUrl; $('identity-download').disabled=true; closeDialog('identity-dialog');
 }
 function renderIdentity() {
   const snapshot=identitySnapshot; if(!snapshot)return;
@@ -451,7 +451,7 @@ async function openIdentity(jobId) {
   closeIdentity(); identityJob=jobId; const ticket=identityGeneration;
   message('identity-message','Загружаем карточку…'); openDialog('identity-dialog');
   try {const snapshot=await api('jobs/'+jobId+'/identity');if(ticket!==identityGeneration)return;
-    identitySnapshot=snapshot; $('identity-download').href='/api/account/jobs/'+jobId+'/identity/report';renderIdentity();message('identity-message','');
+    identitySnapshot=snapshot; $('identity-download').dataset.reportUrl='/api/account/jobs/'+jobId+'/identity/report'; $('identity-download').disabled=false;renderIdentity();message('identity-message','');
   } catch(error) {if(ticket===identityGeneration){if(error.status===401)signedOut('Сессия завершилась. Войдите снова.');else message('identity-message',error.message,true);}}
 }
 async function saveIdentity(itemId,decision) {

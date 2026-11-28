@@ -6,7 +6,9 @@
   const input = $('report-chat-input');
   const send = $('report-chat-send');
   let step = 'start', phone = '', usernames = [], jobId = '', snapshot = null;
-  let revision = 0, timer = null, attempts = 0;
+  let revision = 0, timer = null, attempts = 0, pollInFlight = null, pollController = null;
+  let progressBody = null, progressNotice = null, summaryVersion = null, summaryRendered = false;
+  const terminalStatuses = new Set(['provider_accepted', 'failed', 'delivery_unknown']);
 
   function bubble(text, role = 'bot') {
     const item = textEl('article', 'profile-chat-bubble ' + role, '');
@@ -41,7 +43,11 @@
   function reset() {
     revision++;
     clearTimeout(timer);
+    if (pollController) pollController.abort();
+    pollController = null;
     phone = ''; usernames = []; jobId = ''; snapshot = null; attempts = 0;
+    pollInFlight = null; progressBody = null; progressNotice = null;
+    summaryVersion = null; summaryRendered = false;
     log.textContent = ''; options.textContent = '';
     send.disabled = false;
     prompt('start', 'Начнём с вашей подтверждённой почты. Затем уточним телефон и варианты username. Перед запуском покажу состав проверки.');
@@ -74,7 +80,8 @@
       if (!/^[0-9a-f]{32}$/.test(data.job_id)) throw new Error('Не удалось определить номер проверки. Посмотрите историю перед повторным запуском.');
       jobId = data.job_id;
       phone = ''; usernames = []; input.value = '';
-      bubble(data.duplicate ? 'Такая заявка уже есть в истории. Проверю её результат.' : 'Заявка принята. Готовый отчёт также сохранится в истории, если закрыть страницу.');
+      bubble(data.duplicate ? 'Такая заявка уже есть в истории. Проверю её результат.' : 'Заявка принята. Следить за обработкой можно в истории. После успешного сохранения там появится PDF.');
+      if (!data.duplicate) updateProgress({status: 'accepted', report_available: false});
       loadJobs(true).catch(() => {});
       await poll(ticket);
     } catch (error) {
@@ -95,62 +102,115 @@
     options.textContent = '';
     const reply = bubble(text);
     if (job.report_available) {
-      const pdf = textEl('a', 'button secondary', 'Скачать сохранённый PDF');
-      pdf.href = '/api/account/jobs/' + jobId + '/report';
-      pdf.download = 'PriveTek-report.pdf';
+      const pdf = textEl('button', 'button secondary', 'Скачать сохранённый PDF');
+      pdf.type = 'button';
+      pdf.dataset.reportUrl = '/api/account/jobs/' + jobId + '/report';
+      pdf.setAttribute('data-report-download', '');
       reply.append(pdf);
     }
     button('Открыть историю', () => openAccountTab('reports', true));
     button('Подготовить новую проверку', reset);
   }
 
-  async function poll(ticket) {
+  function ensureProgress() {
+    if (progressBody) return;
+    const reply = bubble('Ход проверки');
+    progressBody = textEl('div', 'report-chat-progress', '');
+    progressNotice = textEl('p', 'small', '');
+    progressNotice.setAttribute('role', 'status');
+    reply.append(progressBody, progressNotice);
+  }
+
+  function updateProgress(job) {
+    ensureProgress();
+    progressBody.textContent = '';
+    progressBody.append(buildReportProgress(job));
+    progressNotice.textContent = '';
+  }
+
+  function refreshResult() {
+    attempts = 0;
+    clearTimeout(timer);
+    return poll(revision);
+  }
+
+  function schedulePoll(ticket) {
     if (ticket !== revision || $('dashboard').hidden) return;
-    options.textContent = '';
+    if (attempts >= 40) {
+      ensureProgress();
+      progressNotice.textContent = 'Обновление статуса приостановлено. Заявка остаётся в истории; новую проверку автоматически не запускаем.';
+      options.textContent = '';
+      button('Обновить статус', refreshResult);
+      button('Открыть историю', () => openAccountTab('reports', true));
+      return;
+    }
+    timer = setTimeout(() => poll(ticket), 3000);
+  }
+
+  function terminalWithoutSummary(job) {
+    if (job.status === 'failed') {
+      unavailableResult(job.report_available
+        ? 'Проверка завершилась с ошибкой. Сохранённый PDF доступен; отправка письма не подтверждена. Автоматически повторно проверку не запускаем.'
+        : 'Не удалось подготовить или сохранить отчёт. Автоматически повторно проверку не запускаем. Посмотрите историю; при необходимости подготовьте новую проверку.', job);
+    } else if (job.status === 'delivery_unknown') {
+      unavailableResult('Результат отправки письма не подтверждён. Автоматически повторно письмо не отправляем. Проверьте почту и историю; сохранённый PDF можно скачать, если он доступен.', job);
+    } else {
+      unavailableResult('Подробный разбор пока недоступен. Почтовый сервис принял письмо, но получение адресатом не подтверждено. Откройте историю или сохранённый PDF, если он доступен.', job);
+    }
+    button('Обновить статус', refreshResult);
+  }
+
+  async function poll(ticket) {
+    if (ticket !== revision || $('dashboard').hidden || pollInFlight) return;
+    clearTimeout(timer);
+    const flight = {};
+    pollInFlight = flight;
+    const controller = new AbortController();
+    pollController = controller;
+    const deadline = setTimeout(() => controller.abort(), 15000);
+    attempts++;
     try {
-      const data = await api('jobs/' + jobId + '/identity');
-      if (ticket !== revision) return;
-      snapshot = data;
-      renderSummary();
-      loadJobs(true).catch(() => {});
-    } catch (error) {
-      if (ticket !== revision) return;
-      if (error.status === 401) {
-        signedOut('Сессия завершилась. Войдите снова.');
+      let job;
+      try {
+        job = await api('jobs/' + jobId + '/status', {signal: controller.signal});
+      } catch (error) {
+        if (ticket !== revision) return;
+        if (error.status === 401) { signedOut('Сессия завершилась. Войдите снова.'); return; }
+        if (error.status === 404) { unavailableResult('Заявка не найдена. Откройте историю перед новым запуском.'); return; }
+        ensureProgress();
+        progressNotice.textContent = 'Пока не удалось обновить статус. Это не означает, что проверка завершилась ошибкой.';
+        schedulePoll(ticket);
         return;
       }
-      if (error.status === 404) {
+      if (ticket !== revision) return;
+      updateProgress(job);
+      loadJobs(true).catch(() => {});
+      if (job.report_available) {
         try {
-          const job = await api('jobs/' + jobId + '/status');
+          const data = await api('jobs/' + jobId + '/identity', {signal: controller.signal});
           if (ticket !== revision) return;
-          if (job.status === 'failed') {
-            unavailableResult('Не удалось подготовить или сохранить отчёт. Автоматически повторно проверку не запускаем. Посмотрите историю; при необходимости подготовьте новую проверку.', job);
-            return;
+          const version = Number.isInteger(data.revision) ? data.revision : JSON.stringify(data);
+          if (!summaryRendered || version !== summaryVersion) {
+            snapshot = data;
+            renderSummary();
+            summaryVersion = version;
+            summaryRendered = true;
           }
-          if (job.status === 'delivery_unknown') {
-            unavailableResult('Результат отправки письма не подтверждён. Автоматически повторно письмо не отправляем. Проверьте почту и историю; сохранённый PDF можно скачать, если он доступен.', job);
-            return;
-          }
-          if (job.status === 'provider_accepted') {
-            unavailableResult('Подробный разбор пока недоступен. Почтовый сервис принял письмо, но получение адресатом не подтверждено. Откройте историю или сохранённый PDF, если он доступен.', job);
-            return;
-          }
-        } catch (statusError) {
+        } catch (error) {
           if (ticket !== revision) return;
-          if (statusError.status === 401) { signedOut('Сессия завершилась. Войдите снова.'); return; }
-          if (statusError.status === 404) { unavailableResult('Заявка не найдена. Откройте историю перед новым запуском.'); return; }
-          // A temporary status error is not proof of failure or absence; keep bounded polling.
+          if (error.status === 401) { signedOut('Сессия завершилась. Войдите снова.'); return; }
+          progressNotice.textContent = 'PDF уже сохранён. Подробный разбор пока недоступен; его можно открыть позже из истории.';
         }
       }
-      if (error.status === 404 && ++attempts < 40) {
-        timer = setTimeout(() => poll(ticket), 3000);
-      } else {
-        bubble(error.status === 404
-          ? 'Разбор пока недоступен. Откройте статус заявки в истории или повторите получение результата.'
-          : error.message);
-        button('Получить результат', () => poll(ticket));
-        button('Открыть историю', () => openAccountTab('reports', true));
+      if (terminalStatuses.has(job.status)) {
+        if (!summaryRendered) terminalWithoutSummary(job);
+        return;
       }
+      schedulePoll(ticket);
+    } finally {
+      clearTimeout(deadline);
+      if (pollController === controller) pollController = null;
+      if (pollInFlight === flight) pollInFlight = null;
     }
   }
 
@@ -200,14 +260,16 @@
     }
     reply.append(textEl('p', 'small', 'Сопоставление с запросом не подтверждает владельца. Полнота охвата ограничена подключёнными источниками.'));
     if (snapshot.omitted || snapshot.coverage?.omitted) reply.append(textEl('p', '', 'Часть результатов показана только в PDF.'));
-    const pdf = textEl('a', 'button secondary', 'Скачать полный PDF');
-    pdf.href = '/api/account/jobs/' + jobId + '/report'; pdf.download = 'PriveTek-report.pdf';
+    const pdf = textEl('button', 'button secondary', 'Скачать полный PDF');
+    pdf.type = 'button';
+    pdf.dataset.reportUrl = '/api/account/jobs/' + jobId + '/report';
+    pdf.setAttribute('data-report-download', '');
     reply.append(pdf);
     options.textContent = '';
     button('Что делать дальше?', advice);
     button('Что не удалось проверить?', details);
     button('Какие профили мои?', () => openIdentity(jobId));
-    button('Обновить разбор после отметок', () => poll(revision));
+    button('Обновить разбор после отметок', refreshResult);
     form.hidden = false;
     input.value = '';
     input.type = 'text';
