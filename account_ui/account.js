@@ -306,22 +306,29 @@ $('profile-search-form').onsubmit = async event => {
     profileBubble(error.message, 'bot', reply);
   }
 };
-function renderJob(job) {
+function renderJob(job, expanded) {
   if (!/^[0-9a-f]{32}$/.test(job.id)) return null;
   const row=textEl('article','job',''); row.dataset.id=job.id;
   row.append(textEl('div','job-icon','PDF'));
-  const details=textEl('div','',''); const stamp=new Date(job.created_at); const date=Number.isNaN(stamp.getTime()) ? 'Дата не указана' : new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(stamp);
+  const details=textEl('div','job-content',''); const stamp=new Date(job.created_at); const date=Number.isNaN(stamp.getTime()) ? 'Дата не указана' : new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(stamp);
   details.append(textEl('h3','', 'Проверка цифрового следа'));
   const meta=textEl('div','job-meta',''); meta.append(textEl('span','',date)); const pending=activeStatuses.has(job.status); hasActive = hasActive || pending;
-  meta.append(textEl('span','badge'+(pending?' pending':['failed','delivery_unknown'].includes(job.status)?' failed':''),statusLabels[job.status]||'Статус уточняется')); details.append(meta); details.append(buildReportProgress(job)); if(job.summary || !pending) details.append(buildReportOverview(job.summary)); else details.append(textEl('p','small','Сводка появится после сохранения результатов.')); row.append(details);
+  meta.append(textEl('span','badge'+(pending?' pending':['failed','delivery_unknown'].includes(job.status)?' failed':''),statusLabels[job.status]||'Статус уточняется'));
+  details.append(meta);
+  if(job.summary || !pending) details.append(buildReportOverview(job.summary,{compact:true}));
+  else details.append(textEl('p','small','Сводка появится после сохранения результатов.'));
   const actions=textEl('div','job-actions','');
+  const disclosure=buildReportDetails(job,expanded);
+  const secondary=textEl('div','job-detail-actions','');
   if (job.report_available) {
     const link=textEl('button','button secondary','Скачать PDF ↓'); link.type='button'; link.dataset.reportUrl='/api/account/jobs/'+job.id+'/report'; link.setAttribute('data-report-download',''); actions.append(link);
-    const remove=textEl('button','text-button','Удалить'); remove.type='button'; remove.onclick=async()=>{ if(!confirm('Удалить сохранённую копию отчёта из кабинета? Письмо с отчётом останется у вас.')) return; remove.disabled=true; try {await api('jobs/'+job.id+'/report',{method:'DELETE'}); await loadJobs(true);} catch(error){handleDashboardError(error); remove.disabled=false;} }; actions.append(remove);
+    const remove=textEl('button','text-button','Удалить сохранённый PDF'); remove.type='button'; remove.onclick=async()=>{ if(!confirm('Удалить сохранённую копию отчёта из кабинета? Письмо с отчётом останется у вас.')) return; remove.disabled=true; try {await api('jobs/'+job.id+'/report',{method:'DELETE'}); await loadJobs(true);} catch(error){handleDashboardError(error); remove.disabled=false;} }; secondary.append(remove);
   } else actions.append(textEl('span','report-unavailable',pending?'Отчёт готовится':'PDF недоступен'));
-  if(job.identity_available) { const coverage=textEl('button','button secondary','Что проверено'); coverage.type='button'; coverage.onclick=()=>openCoverage(job.id); actions.append(coverage); }
-  if(job.identity_available) { const review=textEl('button','button secondary','Связи и принадлежность'); review.type='button'; review.onclick=()=>openIdentity(job.id); actions.append(review); }
-  row.append(actions); return row;
+  if(job.identity_available) { const coverage=textEl('button','text-button','Что проверено'); coverage.type='button'; coverage.onclick=()=>openCoverage(job.id); secondary.prepend(coverage); }
+  if(job.identity_available) { const review=textEl('button','button secondary','Находки и действия'); review.type='button'; review.onclick=()=>openIdentity(job.id); actions.append(review); }
+  disclosure.append(secondary);
+  details.append(actions,disclosure);
+  row.append(details); return row;
 }
 function handleDashboardError(error) { if(error.status===401) signedOut('Сессия завершилась. Войдите снова.'); else message('dashboard-message',error.message,true); }
 async function loadJobs(reset=false) {
@@ -329,8 +336,9 @@ async function loadJobs(reset=false) {
   try {
     const nextOffset=reset?0:offset; const data=await api('jobs?offset='+nextOffset);
     if(ticket!==generation)return;
+    const expanded=new Map(Array.from($('jobs-list').querySelectorAll('.job')).map(row=>[row.dataset.id,row.querySelector('.job-details')?.open]));
     if(reset){$('jobs-list').textContent = ''; hasActive=false;}
-    data.items.forEach(job=>{if(!/^[0-9a-f]{32}$/.test(job.id))return; if(!$('jobs-list').querySelector('[data-id="'+job.id+'"]')){const row=renderJob(job); if(row) $('jobs-list').append(row);}});
+    data.items.forEach(job=>{if(!/^[0-9a-f]{32}$/.test(job.id))return; if(!$('jobs-list').querySelector('[data-id="'+job.id+'"]')){const row=renderJob(job,expanded.get(job.id)); if(row) $('jobs-list').append(row);}});
     offset=nextOffset+data.items.length; $('empty').hidden=offset>0; $('load-more').hidden=!data.has_more;
   }catch(error){if(ticket===generation)handleDashboardError(error);}finally{if(ticket===generation){loading=false; $('refresh').disabled=false; $('load-more').disabled=false;}}
 }
@@ -413,7 +421,7 @@ function closeIdentity() {
 }
 function renderIdentity() {
   const snapshot=identitySnapshot; if(!snapshot)return;
-  $('identity-summary').textContent='Моё: '+snapshot.summary.mine+'. Не моё: '+snapshot.summary.not_mine+'. Не проверено: '+snapshot.summary.unreviewed+'.';
+  $('identity-summary').textContent='Ваши отметки: «Моё» — '+snapshot.summary.mine+' · «Не моё» — '+snapshot.summary.not_mine+' · Без отметки — '+snapshot.summary.unreviewed+'. Это отметки идентификаторов и находок, а не число проверок источников.';
   $('identity-items').textContent = '';
   const labels={}; snapshot.identifiers.forEach(item=>labels[item.id]=item.title);
   const groupOrder={mine:0,unreviewed:1,not_mine:2}; let lastGroup='';
@@ -443,6 +451,7 @@ function renderIdentity() {
       row.append(metadata);
     }
     if (item.catalogue_omitted) row.append(textEl('p', 'small', 'Другие найденные утечки перечислены в исходном PDF.'));
+    if(item.identifier_id) row.append(buildFindingNextSteps(item));
     row.append(select); $('identity-items').append(row);
   }
   if(snapshot.omitted) $('identity-items').append(textEl('p','small','Часть находок не включена из-за ограничения размера. Смотрите исходный PDF.'));
@@ -571,8 +580,7 @@ async function openCoverage(jobId) {
     const snapshot=await api('jobs/'+jobId+'/identity'); if(ticket!==coverageGeneration)return;
     const coverage=snapshot.coverage;
     if(!coverage || !Array.isArray(coverage.entries)) { message('coverage-message','Для этого отчёта детализация доступна только в исходном PDF.'); return; }
-    const groups={completed:'Выполнено',inconclusive:'Ответ неопределённый',skipped:'Пропущено',unavailable:'Недоступно',disabled:'Отключено'};
-    $('coverage-content').append(textEl('p','',Object.entries(groups).map(([key,label])=>label+': '+(coverage.counts[key]||0)).join(' · ')));
+    $('coverage-content').append(buildReportOverview(snapshot.check_summary));
     const states={found:'Найдены сведения',possible:'Косвенный признак — требует проверки',not_found:'Находок в источнике нет',unknown:'Ответ неопределённый',skipped:'Пропущено',unavailable:'Недоступно',disabled:'Отключено'};
     const kinds={email:'email',phone:'телефон',username:'username',breach:'утечки по email',avatar:'аватар по email'};
     for(const check of coverage.entries) {

@@ -619,6 +619,39 @@ body.account-ready {
 [data-report-download][aria-disabled="true"] { cursor:progress; opacity:.65; }
 @media(max-width:900px){.search-mode-card{padding:18px;}.report-progress-steps{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:600px){.search-mode-chooser{grid-template-columns:minmax(0,1fr);}.search-mode-card strong{font-size:20px;}.account-ready .job{grid-template-columns:minmax(0,1fr);}.account-ready .job-icon{display:none;}.account-ready .job-actions{grid-column:1;}.report-overview{padding:13px;}.report-overview-stats{gap:10px;}.report-overview-stats dd{font-size:24px;}.report-download-notice{bottom:12px;}.report-progress-steps{gap:10px;}}
+
+/* Keep the result and two main actions visible; reveal the audit trail on demand. */
+.account-ready .job { padding:22px 26px; align-items:start; gap:18px; }
+.job-content { min-width:0; }
+.account-ready .job h3 { font-size:18px; margin:0 0 8px; }
+.account-ready .job-meta { margin:0; gap:8px 14px; font-size:12px; }
+.report-overview-compact { padding:0; border:0; background:transparent; margin:16px 0; }
+.report-overview-compact .report-overview-stats { margin:0; gap:12px; }
+.report-overview-compact .report-overview-stats dd { font-size:24px; }
+.account-ready .job-content .job-actions { grid-column:auto; margin:16px 0 0; flex-wrap:wrap; gap:10px; }
+.account-ready .job-content .job-actions .button { min-height:44px; padding:10px 16px; font-size:13px; }
+.job-details { border-top:1px solid #263b51; margin-top:18px; }
+.job-details > summary { min-height:44px; padding:13px 0; cursor:pointer; font-size:13px; color:#bbdaf6; }
+.job-details[open] > summary { margin-bottom:2px; }
+.job-details-body { padding-bottom:6px; }
+.job-detail-actions { display:flex; flex-wrap:wrap; gap:10px 22px; padding:6px 0; }
+.job-detail-actions .text-button { min-height:44px; font-size:13px; }
+.job-detail-actions .text-button:last-child { color:#f0b9c7; }
+.report-archive-note { color:#9cafc5; line-height:1.55; margin:12px 0; }
+.finding-next-steps { margin:14px 0; padding:14px 16px; border-left:3px solid #89c6f7; background:#14263a; border-radius:0 10px 10px 0; }
+.finding-next-steps h4 { font-size:14px; color:#d6ebff; margin:0 0 8px; }
+.finding-next-steps p,.finding-next-steps li { font-size:13px; line-height:1.65; color:#c4d5e8; overflow-wrap:anywhere; }
+.finding-next-steps p { margin:6px 0; }
+.finding-next-steps ul { margin:8px 0 0; padding-left:20px; }
+.finding-next-steps li+li { margin-top:6px; }
+@media(max-width:600px){
+  .account-ready .job { padding:18px; }
+  .report-overview-compact { padding:0; margin:14px 0; }
+  .report-overview-compact .report-overview-stats { gap:8px; }
+  .report-overview-compact .report-overview-stats dt { font-size:11px; }
+  .account-ready .job-content .job-actions { display:grid; grid-template-columns:minmax(0,1fr); }
+  .finding-next-steps { padding:12px; }
+}
 .report-download-notice .message { padding-right:48px; }
 .report-download-dismiss { position:absolute; right:8px; top:8px; width:32px; height:32px; padding:0; border:0; border-radius:8px; color:#e5effb; background:#0d1a2a; cursor:pointer; pointer-events:auto; }
 .report-download-dismiss:focus-visible { outline:2px solid #b7e0ff; outline-offset:2px; }

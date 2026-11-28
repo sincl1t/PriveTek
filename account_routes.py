@@ -550,6 +550,15 @@ def identity_job(job_id):
         raise HTTPException(404, 'Карточка не найдена')
 
 
+def identity_view(snapshot):
+    """Present stored evidence with the same counters and offline next steps."""
+    from report_overview import summarize
+    from finding_advice import decorate
+    view = decorate(snapshot)
+    view['check_summary'] = summarize(snapshot)
+    return view
+
+
 @router.get('/api/account/jobs/{job_id}/identity')
 def identity_read(job_id: str, request: Request):
     ready()
@@ -559,7 +568,7 @@ def identity_read(job_id: str, request: Request):
     if snapshot is None:
         raise HTTPException(404, 'Карточка недоступна: старая проверка, истёк срок или отчёт удалён')
     import breach_catalogue
-    return result(breach_catalogue.decorate(snapshot))
+    return result(breach_catalogue.decorate(identity_view(snapshot)))
 
 
 def identity_update(data, request, job_id):
@@ -578,7 +587,7 @@ def identity_update(data, request, job_id):
         raise HTTPException(409, 'Карточка изменена в другой вкладке. Откройте её снова') from None
     if snapshot is None:
         raise HTTPException(404, 'Карточка не найдена')
-    return result(snapshot)
+    return result(identity_view(snapshot))
 
 
 @router.put('/api/account/jobs/{job_id}/identity')
@@ -606,7 +615,7 @@ def identity_pdf(job_id: str, request: Request):
     import tempfile
     import pdf_gen
     with tempfile.TemporaryDirectory(prefix='privetek-identity-') as directory:
-        path = pdf_gen.create_report({'identity_resolution': snapshot, 'identity_only': True}, directory)
+        path = pdf_gen.create_report({'identity_resolution': identity_view(snapshot), 'identity_only': True}, directory)
         content = Path(path).read_bytes()
     return Response(content, media_type='application/pdf', headers={**HEADERS,
         'Content-Disposition': 'attachment; filename="PriveTek-identity.pdf"'})

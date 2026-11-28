@@ -7,6 +7,7 @@ from fpdf import FPDF
 from fpdf.enums import MethodReturnValue
 from report_insights import breach_count_lines, insights
 from report_data import prepare, SOURCE_URLS, display_time, leakcheck_breach_summary
+from report_overview import from_checks, summarize as snapshot_counts
 
 BASE_DIR = Path(__file__).resolve().parent
 NAVY = (27, 26, 82)
@@ -88,6 +89,9 @@ class BrandedPDF(FPDF):
 
 def create_report(data, output_dir=None):
     data = prepare(data)
+    from finding_advice import decorate, for_analysis_item
+    if isinstance(data.get('identity_resolution'), dict):
+        data['identity_resolution'] = decorate(data['identity_resolution'])
     directory = Path(output_dir) if output_dir is not None else BASE_DIR / 'reports'
     directory.mkdir(parents=True, exist_ok=True)
     pdf_path = directory / f'report_{uuid4().hex}.pdf'
@@ -122,6 +126,14 @@ def create_report(data, output_dir=None):
     def section_title(title):
         paragraph(title, 14)
         pdf.ln(2)
+
+    def next_step_lines(advice):
+        if not isinstance(advice, dict):
+            return []
+        return [(advice['title'], 10, NAVY, '', 5.3),
+                (advice['text'], 9, INK, '', 5)] + [
+                    (f'{index}. {step}', 9, INK, '', 5)
+                    for index, step in enumerate(advice['steps'], 1)]
 
     def height(text, width, size, leading):
         pdf.set_font('DejaVu', size=size)
@@ -164,28 +176,34 @@ def create_report(data, output_dir=None):
     if data.get('demo'):
         paragraph('ДЕМОНСТРАЦИОННЫЙ ОТЧЁТ. Все результаты вымышлены.', 9, MUTED)
     pdf.ln(5)
-    if 'checks' in data and not data.get('identity_only'):
+    counts = snapshot_counts(data.get('identity_resolution')) if data.get('identity_only') else from_checks(data.get('checks'))
+    if counts is not None:
         _, actions = insights(data)
-        checks = data['checks']
-        counts = Counter(check['status'] for check in checks)
+        if data.get('identity_only'):
+            # Old snapshots may contain finding cards but no rules basis.
+            saved_steps = [f"{item.get('source', 'Источник')}: {step}"
+                for item in (data.get('identity_resolution') or {}).get('findings', [])
+                for step in item.get('next_steps', {}).get('steps', [])]
+            from analysis_layer import analyze
+            if saved_steps and not analyze(data)['items']:
+                actions = saved_steps
+        if counts['omitted']:
+            paragraph(f"Сводка по {counts['total'] - counts['omitted']} сохранённым проверкам из {counts['total']}. Остальные проверки смотрите в исходном PDF.", 10, MUTED)
         findings = [
             f"Проверки с находками: {counts['found']}. Возможные совпадения: {counts['possible']}.",
+            f"Без находок: {counts['not_found']}.",
         ]
         if counts['found'] or counts['possible']:
-            found_kinds = Counter(check['kind'] for check in checks if check['status'] == 'found')
             findings.extend(breach_count_lines(data))
-            findings.append(f"Профили: {found_kinds['username']}. Аватары: {found_kinds['avatar']}.")
         elif counts['not_found']:
             findings.append('В источниках с определённым ответом совпадений не найдено.')
         else:
             findings.append('Проверок с определённым результатом пока нет.')
 
-        skipped = counts['skipped'] + counts['disabled']
-        uncertain = len(checks) - counts['found'] - counts['not_found'] - counts['unavailable'] - skipped
         limits = [
-            f"Недоступные: {counts['unavailable']}. Без точного ответа: {uncertain}.",
-            f"Пропущенные или отключённые: {skipped}.",
-        ] if checks else ['Результаты проверок не записаны.']
+            f"Недоступные проверки: {counts['unavailable']}. Неопределённые ответы: {counts['uncertain']}.",
+            f"Пропущено: {counts['skipped']}. Отключено: {counts['disabled']}.",
+        ]
 
         details_link = pdf.add_link()
         for title, body, accent in (
@@ -193,9 +211,9 @@ def create_report(data, output_dir=None):
             ('Что не удалось проверить', limits, (205, 150, 51)),
             ('Что делать дальше', actions[:1], CYAN),
         ):
-            panel([(title, 18, NAVY, '', 9)] +
-                  [(line, 16, INK, '', 7.8) for line in body], accent)
-        paragraph('Подробности и источники →', 16, (0, 100, 125), details_link)
+            panel([(title, 17, NAVY, '', 8.3)] +
+                  [(line, 14, INK, '', 6.9) for line in body], accent)
+        paragraph('Подробности и источники →', 14, (0, 100, 125), details_link)
         pdf.add_page()
         pdf.set_link(details_link, y=pdf.get_y(), page=pdf.page_no())
         if data.get('duplicates_removed'):
@@ -209,8 +227,17 @@ def create_report(data, output_dir=None):
             pdf.add_page()
         section_title('Приоритеты проверки')
         paragraph(analysis['notice'], 9, MUTED)
-        for line in analysis_lines(analysis, selected_ids=selected_ids):
-            panel([(line, 10, INK, '', 5.3)])
+        order = {'high': 0, 'review': 1, 'informational': 2, 'excluded': 3}
+        by_id = {item['fact_id']: item for item in analysis['items']}
+        chosen = ([by_id[item_id] for item_id in selected_ids] if selected_ids is not None else
+                  sorted(analysis['items'], key=lambda item: order[item['priority']])[:5])
+        for index, line in enumerate(analysis_lines(analysis, selected_ids=selected_ids)):
+            lines = [(line, 10, INK, '', 5.3)]
+            # With an identity graph the full steps are shown once on each
+            # finding card below; raw reports use the priority cards instead.
+            if not data.get('identity_resolution') and index < len(chosen):
+                lines.extend(next_step_lines(for_analysis_item(chosen[index])))
+            panel(lines)
         paragraph('Модель помогла выбрать пункты для сводки; факты и приоритеты проверены правилами.' if selected_ids else 'Классификация и приоритеты рассчитаны по прозрачным правилам. Генеративная модель не использовалась.', 9, MUTED)
         pdf.ln(4)
     resolution = data.get('identity_resolution')
@@ -230,6 +257,8 @@ def create_report(data, output_dir=None):
                 lines.append(('Косвенный признак.' if item['evidence'] == 'indirect_signal' else 'Совпадение по данным источника; не проверка личности.', 9, MUTED, '', 5))
             if item.get('profile_url'):
                 lines.append((item['profile_url'], 9, (0, 122, 150), item['profile_url'], 4.8))
+            if item.get('identifier_id'):
+                lines.extend(next_step_lines(item.get('next_steps')))
             panel(lines)
         if resolution.get('omitted'):
             paragraph('Часть находок не включена в карточку из-за ограничения размера; смотрите полный список проверок.', 9)

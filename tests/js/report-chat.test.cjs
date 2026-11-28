@@ -29,6 +29,8 @@ async function runScenario(job, identity=apiError(404)) {
     clearTimeout(id){const timer=timers.find(item=>item.id===id);if(timer)timer.cancelled=true;},
     setTimeout(callback){const timer={id:timers.length+1,callback,cancelled:false};timers.push(timer);return timer.id;},
     buildReportProgress(state){progressStates.push({...state});return new Element('div','Stage: '+state.status+(state.report_available?' · PDF доступен':''));},
+    buildReportOverview(summary){return new Element('section',summary?'Проверки с находками: '+summary.found:'Краткая сводка недоступна');},
+    buildFindingNextSteps(item){return new Element('section',item.decision==='not_mine'?'Персональные рекомендации скрыты':item.next_steps?.title||'Сначала проверьте принадлежность');},
     loadJobs:async()=>{},signedOut:()=>{$('dashboard').hidden=true;dispatch('account-signed-out');},openAccountTab(){},openIdentity(){},
     api:async(endpoint,options)=>{
       calls.push(endpoint);

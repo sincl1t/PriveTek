@@ -29,6 +29,28 @@ def test_breach_dedup_keeps_dates_and_different_evidence():
     assert len(prepare(data)['email_breach']) == 3
 
 
+def test_missing_and_explicit_defaults_share_one_stable_count_across_presentations(tmp_path):
+    from identity_resolution import coverage
+    from report_overview import from_checks, summarize
+    base = dict(source='Spotify', kind='email', status='possible')
+    data = {'checks': [base, dict(base, reason=''), dict(base, checked_at=None,
+        profile_url=None, source_url='https://www.spotify.com/')]}
+    before = deepcopy(data)
+    prepared = prepare(data)
+    assert data == before
+    assert len(prepared['checks']) == 1
+    assert prepared['duplicates_removed'] == 2
+    assert prepare(prepared) == prepared
+    direct = from_checks(data['checks'])
+    archived = summarize({'coverage': coverage(data['checks'])})
+    assert archived == direct == from_checks(prepared['checks'])
+    assert direct['possible'] == 1 and direct['uncertain'] == 0 and direct['total'] == 1
+    first_page = PdfReader(create_report(data, tmp_path)).pages[0].extract_text()
+    first_page = ' '.join(first_page.split())
+    assert 'Возможные совпадения: 1.' in first_page
+    assert 'Неопределённые ответы: 0.' in first_page
+
+
 def test_summary_and_pdf_share_deduplicated_counts(tmp_path):
     row = dict(source='Spotify', kind='email', status='possible', reason='Возможный аккаунт.', checked_at='2026-10-09T14:00:00+02:00')
     data = {'checks': [dict(row, source='Amazon', status='unavailable'), row, dict(row)], 'demo': True}
