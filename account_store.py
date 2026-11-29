@@ -194,6 +194,15 @@ def identity_snapshot(owner_key, job_id):
 
 def identity_decision(owner_key, job_id, revision, item_id, decision):
     from identity_resolution import decide
+    return _identity_change(owner_key, job_id, revision, lambda snapshot: decide(snapshot, item_id, decision))
+
+
+def identity_action(owner_key, job_id, revision, item_id, action_id, completed):
+    from finding_advice import mark_action
+    return _identity_change(owner_key, job_id, revision, lambda snapshot: mark_action(snapshot, item_id, action_id, completed))
+
+
+def _identity_change(owner_key, job_id, revision, change):
     with job_store.connect() as db:
         row = db.execute("""SELECT r.identity_ciphertext,r.identity_revision FROM privetek_account_reports r
             JOIN privetek_job_owners o ON o.job_id=r.job_id
@@ -203,7 +212,7 @@ def identity_decision(owner_key, job_id, revision, item_id, decision):
         if row['identity_revision'] != revision:
             raise RuntimeError('Identity revision conflict')
         snapshot = json.loads(report_cipher().decrypt(bytes(row['identity_ciphertext'])))
-        updated = decide(snapshot, item_id, decision)
+        updated = change(snapshot)
         ciphertext = report_cipher().encrypt(json.dumps(updated, ensure_ascii=False).encode())
         db.execute('UPDATE privetek_account_reports SET identity_ciphertext=%s,identity_revision=%s WHERE job_id=%s',
                    (ciphertext, updated['revision'], job_id))

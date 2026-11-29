@@ -465,7 +465,7 @@ function renderIdentity() {
       row.append(metadata);
     }
     if (item.catalogue_omitted) row.append(textEl('p', 'small', 'Другие найденные утечки перечислены в исходном PDF.'));
-    if(item.identifier_id) row.append(buildFindingNextSteps(item));
+    if(item.identifier_id) row.append(buildFindingNextSteps(item,{busy:identityBusy,onToggle:(actionId,completed)=>saveIdentity(item.id,null,actionId,completed)}));
     row.append(select); $('identity-items').append(row);
   }
   if(snapshot.omitted) $('identity-items').append(textEl('p','small','Часть находок не включена из-за ограничения размера. Смотрите исходный PDF.'));
@@ -477,10 +477,12 @@ async function openIdentity(jobId) {
     identitySnapshot=snapshot; $('identity-download').dataset.reportUrl='/api/account/jobs/'+jobId+'/identity/report'; $('identity-download').disabled=false;renderIdentity();message('identity-message','');
   } catch(error) {if(ticket===identityGeneration){if(error.status===401)signedOut('Сессия завершилась. Войдите снова.');else message('identity-message',error.message,true);}}
 }
-async function saveIdentity(itemId,decision) {
+async function saveIdentity(itemId,decision,actionId,completed) {
   if(identityBusy||!identitySnapshot)return;identityBusy=true;const ticket=identityGeneration;
-  $('identity-items').querySelectorAll('select').forEach(el=>el.disabled=true);message('identity-message','Сохраняем отметку…');
-  try {const snapshot=await api('jobs/'+identityJob+'/identity',{method:'PUT',body:JSON.stringify({revision:identitySnapshot.revision,item_id:itemId,decision})});
+  $('identity-items').querySelectorAll('select,input').forEach(el=>el.disabled=true);message('identity-message','Сохраняем отметку…');
+  const payload={revision:identitySnapshot.revision,item_id:itemId};
+  if(actionId){payload.action_id=actionId;payload.completed=completed;}else payload.decision=decision;
+  try {const snapshot=await api('jobs/'+identityJob+(actionId?'/actions':'/identity'),{method:'PUT',body:JSON.stringify(payload)});
     if(ticket!==identityGeneration)return;
     const previous = new Map(identitySnapshot.findings.map(item => [item.id, item]));
     for (const item of snapshot.findings) {
@@ -490,7 +492,7 @@ async function saveIdentity(itemId,decision) {
         item.catalogue_omitted = old.catalogue_omitted;
       }
     }
-    identitySnapshot=snapshot;message('identity-message','Отметка сохранена. Принадлежность указана вами.');
+    identitySnapshot=snapshot;message('identity-message',actionId?'Действие сохранено. Выполнение отмечено вами.':'Отметка сохранена. Принадлежность указана вами.');
   } catch(error) {if(ticket===identityGeneration){if(error.status===401)signedOut('Сессия завершилась. Войдите снова.');else message('identity-message',error.message,true);}}
   finally {identityBusy=false;if(ticket===identityGeneration)renderIdentity();}
 }
