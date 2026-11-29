@@ -53,6 +53,17 @@ let mode = 'login', challenge = '', csrf = '', userEmail = '', offset = 0, loadi
 const statusLabels = {accepted:'В очереди', searching:'Проверяем источники', generating_report:'Готовим отчёт', sending:'Отправляем письмо', provider_accepted:'Письмо принято сервисом', failed:'Проверка не завершена', delivery_unknown:'Доставка требует проверки'};
 const activeStatuses = new Set(['accepted','searching','generating_report','sending']);
 let hasActive = false, generation = 0;
+let homeQuickAvailable = false;
+function renderHome(state, job = null) {
+  const root = $('account-home'); root.textContent = '';
+  root.append(buildAccountHome({state, job, quickAvailable:homeQuickAvailable}, {
+    choose:mode=>document.dispatchEvent(new CustomEvent('account-select-search-mode',{detail:{mode}})),
+    reports:()=>openAccountTab('reports',true),
+    identity:id=>openIdentity(id),
+    retry:()=>loadJobs(true)
+  }));
+}
+
 function message(id, text, error = false) { const el = $(id); el.textContent = text; el.classList.toggle('error',error); el.hidden = !text; }
 async function api(path, options = {}) {
   const response = await fetch('/api/account/' + path, {credentials:'same-origin', cache:'no-store', ...options, headers:{'Content-Type':'application/json', ...(csrf ? {'X-CSRF-Token':csrf} : {}), ...options.headers}});
@@ -106,7 +117,7 @@ $('auth-form').onsubmit = async event => {
   } catch (error) { message('auth-message',error.message,true); }
   finally { authBusy=false; $('auth-submit').disabled=false; }
 };
-function signedOut(notice='') { document.body.classList.remove('account-ready'); clearProfileSearch(); document.dispatchEvent(new Event('account-signed-out')); $('counterparty-form').reset(); $('link-check-form').reset(); $('link-check-result').textContent=''; closeCoverage(); resetExtraUsernames(); trackEvent('form_open'); clearMonitor(); closeIdentity(); clearMfaSecrets(); generation++; loading=false; challenge=''; csrf=''; userEmail=''; $('check-form').reset(); $('check-email').value=''; $('dashboard').hidden=true; $('auth-view').hidden=false; $('logout').hidden=true; $('jobs-list').textContent = ''; closeDialog('check-dialog'); switchMode(location.pathname==='/account/register'?'register':'login',notice); updateDraftNotice(); }
+function signedOut(notice='') { homeQuickAvailable=false; $('account-home').textContent=''; document.body.classList.remove('account-ready'); clearProfileSearch(); document.dispatchEvent(new Event('account-signed-out')); $('counterparty-form').reset(); $('link-check-form').reset(); $('link-check-result').textContent=''; closeCoverage(); resetExtraUsernames(); trackEvent('form_open'); clearMonitor(); closeIdentity(); clearMfaSecrets(); generation++; loading=false; challenge=''; csrf=''; userEmail=''; $('check-form').reset(); $('check-email').value=''; $('dashboard').hidden=true; $('auth-view').hidden=false; $('logout').hidden=true; $('jobs-list').textContent = ''; closeDialog('check-dialog'); switchMode(location.pathname==='/account/register'?'register':'login',notice); updateDraftNotice(); }
 
 function assessLink(value) {
   const address = value.trim();
@@ -207,7 +218,7 @@ $('counterparty-form').onsubmit = async event => {
 async function openDashboard() {
   const ticket=++generation; let user;
   try { user = await api('me'); } catch(error) { if(ticket!==generation)return; throw error; }
-  if(ticket!==generation)return; loading=false; csrf=user.csrf_token; userEmail=user.email;
+  if(ticket!==generation)return; loading=false; homeQuickAvailable=user.profile_search_enabled===true; renderHome('loading'); csrf=user.csrf_token; userEmail=user.email;
   $('account-email').textContent=userEmail; $('check-email').value=userEmail; $('auth-view').hidden=true; $('dashboard').hidden=false; document.body.classList.add('account-ready'); document.dispatchEvent(new CustomEvent('account-ready', {detail:{email:userEmail,profile_search_enabled:user.profile_search_enabled===true}})); $('logout').hidden=false; offset=0; await Promise.all([loadJobs(true), loadSecurity(), loadMonitor(), loadProfileSearch(user.profile_search_enabled)]); updateDraftNotice();
   if(pendingDraft && userEmail.toLowerCase()===pendingDraft.email.toLowerCase() && !draftOffered) {draftOffered=true; openDraftCheck();}
 }
@@ -350,11 +361,12 @@ async function loadJobs(reset=false) {
   try {
     const nextOffset=reset?0:offset; const data=await api('jobs?offset='+nextOffset);
     if(ticket!==generation)return;
+    if(reset)renderHome('ready',data.items.find(job=>/^[0-9a-f]{32}$/.test(job.id)) || null);
     const expanded=new Map(Array.from($('jobs-list').querySelectorAll('.job')).map(row=>[row.dataset.id,row.querySelector('.job-details')?.open]));
     if(reset){$('jobs-list').textContent = ''; hasActive=false;}
     data.items.forEach(job=>{if(!/^[0-9a-f]{32}$/.test(job.id))return; if(!$('jobs-list').querySelector('[data-id="'+job.id+'"]')){const row=renderJob(job,expanded.get(job.id)); if(row) $('jobs-list').append(row);}});
     offset=nextOffset+data.items.length; $('empty').hidden=offset>0; $('load-more').hidden=!data.has_more;
-  }catch(error){if(ticket===generation)handleDashboardError(error);}finally{if(ticket===generation){loading=false; $('refresh').disabled=false; $('load-more').disabled=false;}}
+  }catch(error){if(ticket===generation){if(reset && error.status!==401)renderHome('error');handleDashboardError(error);}}finally{if(ticket===generation){loading=false; $('refresh').disabled=false; $('load-more').disabled=false;}}
 }
 $('refresh').onclick=()=>loadJobs(true); $('load-more').onclick=()=>loadJobs(false);
 $('logout').onclick=async()=>{ document.dispatchEvent(new Event('profile-menu-close')); $('logout').disabled=true; try{await api('auth/logout',{method:'POST',body:'{}'}); signedOut('Вы вышли из кабинета.');}catch(error){handleDashboardError(error);}finally{$('logout').disabled=false;} };
