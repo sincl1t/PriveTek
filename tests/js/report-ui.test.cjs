@@ -84,3 +84,16 @@ test('per-finding steps stay text, and excluded findings cannot display personal
   assert.doesNotMatch(excluded.textContent,/Откройте профиль|source/);
   assert.match(advice({}).textContent,/Сначала проверьте принадлежность/);
 });
+test('checklist displays user progress and sends only the selected action',()=>{
+  const calls=[];ctx.item={decision:'mine',next_steps:{title:'Защитите профиль',steps:['Проверьте доступ'],actions:[{id:'a'.repeat(24),label:'Проверьте доступ',completed:true},{id:'b'.repeat(24),label:'Смените настройки',completed:false}]}};
+  ctx.options={onToggle:(...args)=>calls.push(args),busy:false};
+  const block=runInContext('buildFindingNextSteps(item,options)',ctx);
+  assert.match(block.textContent,/Выполнено 1 из 2 · отмечено вами/);
+  assert.match(block.textContent,/не подтверждают устранение риска/);
+  const input=block.children[2].children[0].children[0].children[0];
+  assert.equal(input.type,'checkbox');assert.equal(input.checked,true);assert.equal(input.disabled,false);
+  input.checked=false;input.onchange();assert.deepEqual(calls,[['a'.repeat(24),false]]);
+  ctx.options.busy=true;const frozen=runInContext('buildFindingNextSteps(item,options)',ctx);
+  assert.equal(frozen.children[2].children[0].children[0].children[0].disabled,true);
+  ctx.item.decision='not_mine';assert.doesNotMatch(runInContext('buildFindingNextSteps(item,options)',ctx).textContent,/Выполнено/);
+});

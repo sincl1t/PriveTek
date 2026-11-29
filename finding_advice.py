@@ -1,5 +1,6 @@
 """Offline next steps for saved findings; advice never upgrades the evidence."""
 from copy import deepcopy
+from hashlib import sha256
 
 
 CATEGORIES = {
@@ -168,4 +169,29 @@ def decorate(snapshot):
             # with its own clear choice keeps that explicit per-query context.
             advice_basis['ownership_conflict'] = False
         finding['next_steps'] = for_analysis_item(advice_basis)
+        advice = finding['next_steps']
+        completed = finding.get('completed_actions', [])
+        advice['actions'] = [dict(id=sha256((advice['code'] + '\0' + step).encode()).hexdigest()[:24], label=step)
+                             for step in advice['steps'][:4]]
+        for action in advice['actions']:
+            action['completed'] = action['id'] in completed
+    return result
+
+
+def mark_action(snapshot, item_id, action_id, completed):
+    """Save a user's checklist without changing evidence or ownership."""
+    if type(completed) is not bool:
+        raise ValueError('Invalid completion')
+    view = decorate(snapshot)
+    finding = next((row for row in view.get('findings', []) if row.get('id') == item_id), None)
+    if finding is None or action_id not in {a['id'] for a in finding['next_steps']['actions']}:
+        raise ValueError('Unknown action')
+    result = deepcopy(snapshot)
+    target = next(row for row in result['findings'] if row['id'] == item_id)
+    saved = set(target.get('completed_actions', []))
+    saved.add(action_id) if completed else saved.discard(action_id)
+    if len(saved) > 64:
+        raise ValueError('Too many actions')
+    target['completed_actions'] = sorted(saved)
+    result['revision'] += 1
     return result

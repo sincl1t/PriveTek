@@ -68,7 +68,9 @@ def test_record_specific_password_category_gets_conditional_password_step():
     assert advice['code'] == 'breach_password'
     assert 'Если это ваш аккаунт и пароль не менялся' in text(advice)
     assert 'действующего пароля не проверялись' in advice['text']
-    assert finding_advice.decorate(raw['identity_resolution'])['findings'][0]['next_steps'] == advice
+    decorated = finding_advice.decorate(raw['identity_resolution'])['findings'][0]['next_steps']
+    assert {key: value for key, value in decorated.items() if key != 'actions'} == advice
+    assert [action['label'] for action in decorated['actions']] == advice['steps']
 
 
 @pytest.mark.parametrize('changes', [

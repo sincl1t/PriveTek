@@ -535,9 +535,14 @@ def page():
     return FileResponse(ASSETS / 'index.html', headers=HEADERS)
 
 
+@router.get('/demo', include_in_schema=False)
+def demo_page():
+    return FileResponse(ASSETS / 'demo.html', headers=HEADERS)
+
+
 @router.get('/account/assets/{name}', include_in_schema=False)
 def asset(name: str):
-    allowed = {'report-ui.js':'application/javascript', 'search-modes.js':'application/javascript', 'report-download.js':'application/javascript', 'phone-auth.js':'application/javascript', 'subscription-core.js':'application/javascript', 'subscriptions.js':'application/javascript', 'account-profile.js':'application/javascript', 'account-nav.js':'application/javascript', 'report-chat.js':'application/javascript', 'start.js':'application/javascript', 'landing-handoff.js':'application/javascript', 'account.css': 'text/css', 'account.js': 'application/javascript',
+    allowed = {'demo.css':'text/css', 'report-ui.js':'application/javascript', 'search-modes.js':'application/javascript', 'report-download.js':'application/javascript', 'phone-auth.js':'application/javascript', 'subscription-core.js':'application/javascript', 'subscriptions.js':'application/javascript', 'account-profile.js':'application/javascript', 'account-nav.js':'application/javascript', 'report-chat.js':'application/javascript', 'start.js':'application/javascript', 'landing-handoff.js':'application/javascript', 'account.css': 'text/css', 'account.js': 'application/javascript',
                'brand-logo.png': 'image/png', 'brand-background.jpg': 'image/jpeg',
                'tildasans.woff2': 'font/woff2'}
     if name not in allowed:
@@ -601,6 +606,38 @@ async def identity_write(job_id: str, request: Request):
         raise
     except Exception:
         raise HTTPException(503, 'Не удалось сохранить отметку. Попробуйте позже') from None
+
+
+def action_update(data, request, job_id):
+    user, _ = identify(request, mutation=True)
+    identity_job(job_id)
+    revision, item_id, action_id, completed = (data.get(key) for key in ('revision', 'item_id', 'action_id', 'completed'))
+    if (type(revision) is not int or revision < 1 or not isinstance(item_id, str) or len(item_id) > 64
+            or not isinstance(action_id, str) or not re.fullmatch(r'[0-9a-f]{24}', action_id) or type(completed) is not bool):
+        raise HTTPException(422, 'Неверное действие или версия карточки')
+    quota(request, user['email'], 'identity-actions', 100)
+    try:
+        snapshot = store.identity_action(user['email_key'], job_id, revision, item_id, action_id, completed)
+    except ValueError:
+        raise HTTPException(422, 'Действие не относится к этой находке') from None
+    except RuntimeError:
+        raise HTTPException(409, 'Карточка изменена в другой вкладке. Откройте её снова') from None
+    if snapshot is None:
+        raise HTTPException(404, 'Карточка не найдена')
+    return result(identity_view(snapshot))
+
+
+@router.put('/api/account/jobs/{job_id}/actions')
+async def action_write(job_id: str, request: Request):
+    ready()
+    origin(request)
+    data = await body(request)
+    try:
+        return await run_in_threadpool(action_update, data, request, job_id)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, 'Не удалось сохранить действие. Попробуйте позже') from None
 
 
 @router.get('/api/account/jobs/{job_id}/identity/report')

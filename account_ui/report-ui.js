@@ -83,7 +83,7 @@ function buildReportDetails(job, expanded) {
   return details;
 }
 
-function buildFindingNextSteps(item) {
+function buildFindingNextSteps(item, {onToggle, busy = false} = {}) {
   const block = reportUiText('section', 'finding-next-steps', '');
   block.setAttribute('aria-label', 'Следующие шаги по находке');
   if (item.decision === 'not_mine') {
@@ -100,7 +100,20 @@ function buildFindingNextSteps(item) {
   const title = typeof advice.title === 'string' ? advice.title.slice(0, 150) : 'Следующий шаг';
   block.append(reportUiText('h4', '', title));
   if (typeof advice.text === 'string' && advice.text) block.append(reportUiText('p', '', advice.text.slice(0, 600)));
-  if (Array.isArray(advice.steps)) {
+  if (typeof onToggle === 'function' && Array.isArray(advice.actions) && advice.actions.length) {
+    const actions = advice.actions.slice(0, 4);
+    block.append(reportUiText('p', 'small action-progress', 'Выполнено ' + actions.filter(action => action.completed === true).length + ' из ' + actions.length + ' · отмечено вами'));
+    const list = reportUiText('ul', 'action-checklist', '');
+    for (const action of actions) {
+      const row = reportUiText('li', '', '');
+      const label = reportUiText('label', 'action-check', '');
+      const input = document.createElement('input'); input.type = 'checkbox';
+      input.checked = action.completed === true; input.disabled = busy;
+      input.onchange = () => onToggle(action.id, input.checked);
+      label.append(input, reportUiText('span', '', action.label)); row.append(label); list.append(row);
+    }
+    block.append(list, reportUiText('p', 'small', 'Отметки сохраняются в этой карточке на срок хранения отчёта. Они не подтверждают устранение риска или принадлежность профиля.'));
+  } else if (Array.isArray(advice.steps)) {
     const list = reportUiText('ul', '', '');
     for (const step of advice.steps.filter(step => typeof step === 'string' && step).slice(0, 4)) list.append(reportUiText('li', '', step.slice(0, 600)));
     if (list.children.length) block.append(list);
