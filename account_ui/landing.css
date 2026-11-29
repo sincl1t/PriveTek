@@ -22,3 +22,6 @@ html{scroll-padding-top:100px}body.pt-modern{background:#090f18;color:#eef5ff}.p
 #rec2015799811 .t889{padding:0!important}
 
 .pt-modern #allrecords{opacity:1!important}
+
+/* Keep the existing team block visible when Tilda scroll animations miss a jump. */
+.pt-modern #rec2008419921{opacity:1!important;visibility:visible!important;transform:none!important}
