@@ -36,5 +36,5 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Profile search chat tests
-        run: node --test tests/js/profile-search.test.cjs
+      - name: Browser interface unit tests
+        run: node --test tests/js/*.test.cjs

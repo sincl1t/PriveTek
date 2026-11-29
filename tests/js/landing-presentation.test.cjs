@@ -1,0 +1,10 @@
+const test=require('node:test');const assert=require('node:assert/strict');const {readFileSync}=require('node:fs');const {join}=require('node:path');const {createContext,runInContext}=require('node:vm');
+class Element{constructor(tag){this.tag=tag;this.children=[];this.className='';this.attrs={};this.classList={add:c=>{this.className+=' '+c;}};}set textContent(t){this.children=t?[String(t)]:[];}get textContent(){return this.children.map(c=>typeof c==='string'?c:c.textContent).join(' ');}append(...c){this.children.push(...c);}setAttribute(k,v){this.attrs[k]=v;}querySelector(sel){return this.children.filter(x=>typeof x!=='string').flatMap(x=>[x,x.querySelector(sel)]).find(x=>x&&x.className.split(' ').includes(sel.slice(1)))||null;}}
+function all(root){return [root,...root.children.filter(x=>typeof x!=='string').flatMap(all)];}
+test('presentation is idempotent and retains the existing form, with no personal-data or network access',()=>{
+ const hero=new Element('div'),footer=new Element('div'),about=new Element('h2'),body=new Element('body');const form={value:'private-test-data',unchanged:true};let calls=0;
+ const context=createContext({document:{readyState:'complete',body,getElementById:id=>id==='rec1989562831'?hero:id==='rec2008149781'?footer:(calls++,null),querySelector:()=>about,createElement:tag=>new Element(tag)},fetch(){throw new Error('No network calls permitted');},localStorage:{getItem(){throw new Error('No stored data permitted');}}});
+ const source=readFileSync(join(__dirname,'../../account_ui/landing-presentation.js'),'utf8');runInContext(source,context);runInContext(source,context);
+ assert.equal(hero.children.length,2);assert.equal(footer.children.length,1);assert.equal(calls,0);assert.equal(form.value,'private-test-data');assert.match(hero.textContent,/ВЫМЫШЛЕННЫЙ ПРИМЕР/);assert.match(hero.textContent,/не результат вашего поиска/);
+ assert.equal(all(hero).filter(n=>n.tag==='form'||n.tag==='input').length,0);assert.ok(all(hero).some(n=>n.href==='#rec2008423781'));assert.ok(all(hero).some(n=>n.href==='https://lk.privetek.ru/demo'));
+});

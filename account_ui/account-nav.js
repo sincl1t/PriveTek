@@ -35,7 +35,7 @@ for (const tab of accountTabs) {
   };
 }
 window.addEventListener('hashchange', accountTabFromHash);
-document.addEventListener('account-signed-out', () => openAccountTab('chat'));
+document.addEventListener('account-signed-out', () => openAccountTab('home'));
 accountTabFromHash();
 
 // Keep assistive navigation aligned with the responsive layout.
