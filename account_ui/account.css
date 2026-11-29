@@ -668,4 +668,4 @@ body.account-ready {
 .report-download-dismiss { position:absolute; right:8px; top:8px; width:32px; height:32px; padding:0; border:0; border-radius:8px; color:#e5effb; background:#0d1a2a; cursor:pointer; pointer-events:auto; }
 .report-download-dismiss:focus-visible { outline:2px solid #b7e0ff; outline-offset:2px; }
 
-.action-checklist{list-style:none;padding:0}.action-check{display:flex;align-items:flex-start;gap:12px;cursor:pointer;padding:10px 0}.action-check input{width:22px;min-width:22px;height:22px;margin:3px 0;accent-color:#72bdff}.action-check:has(input:checked) span{text-decoration:line-through;opacity:.75}.action-progress{font-weight:600}
+.action-checklist{list-style:none;padding:0}.identity-item .action-check{display:flex;font-weight:400;align-items:flex-start;gap:12px;cursor:pointer;padding:10px 0}.action-check input{width:22px;min-width:22px;height:22px;margin:3px 0;accent-color:#72bdff}.action-check:has(input:checked) span{text-decoration:line-through;opacity:.75}.action-progress{font-weight:600}
