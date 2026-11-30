@@ -52,4 +52,22 @@ adb shell am start -W -a android.intent.action.VIEW -d https://test-lk.privetek.
 sleep 5
 adb shell uiautomator dump /sdcard/privetek-demo.xml
 adb pull /sdcard/privetek-demo.xml "$out/demo-ui.xml"
+# Dismiss the observed optional Chrome notifications promotion without granting permission.
+coords=$(python3 - "$out/demo-ui.xml" <<'PROMPT'
+import sys,re,xml.etree.ElementTree as E
+for node in E.parse(sys.argv[1]).iter('node'):
+    if node.get('text') == 'No thanks':
+        a,b,c,d=map(int,re.findall(r'\d+',node.get('bounds','')))
+        print((a+c)//2,(b+d)//2)
+        break
+PROMPT
+)
+if [ -n "$coords" ]; then
+  adb shell input tap $coords
+  sleep 2
+fi
+adb shell uiautomator dump /sdcard/privetek-demo.xml
+adb pull /sdcard/privetek-demo.xml "$out/demo-ui.xml"
+grep -Eq 'Пример краткой сводки|Демонстрация|вымышлен' "$out/demo-ui.xml"
+if grep -q 'Chrome notifications make things easier' "$out/demo-ui.xml"; then exit 1; fi
 adb exec-out screencap -p > "$out/android-demo.png"
