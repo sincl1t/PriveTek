@@ -9,7 +9,7 @@ mkdir -p "$ANDROID_AVD_HOME"
 sdkmanager 'system-images;android-36;google_apis_playstore;x86_64'
 echo no | avdmanager create avd --force --name privetek-pilot --package 'system-images;android-36;google_apis_playstore;x86_64' --device pixel_5 --path "$ANDROID_AVD_HOME/privetek-pilot.avd"
 printf 'path=%s\n' "$ANDROID_AVD_HOME/privetek-pilot.avd" > "$ANDROID_AVD_HOME/privetek-pilot.ini"
-"$ANDROID_HOME/emulator/emulator" -avd privetek-pilot -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$out/emulator.log" 2>&1 &
+"$ANDROID_HOME/emulator/emulator" -avd privetek-pilot -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -memory 2048 -cores 2 > "$out/emulator.log" 2>&1 &
 trap 'adb emu kill || true' EXIT
 timeout 180 adb wait-for-device
 for n in $(seq 1 90); do
@@ -17,6 +17,12 @@ for n in $(seq 1 90); do
   sleep 2
 done
 test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+adb shell settings put system screen_off_timeout 600000
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
 adb shell input keyevent 82
 adb shell pm list packages com.android.chrome | grep -q com.android.chrome
 adb shell am set-debug-app --persistent com.android.chrome
@@ -25,10 +31,15 @@ adb shell 'echo "chrome --disable-fre --no-default-browser-check --no-first-run"
 adb install -r android/app/build/outputs/apk/pilot/debug/app-pilot-debug.apk
 adb shell am start -W -n ru.privetek.app.pilot/com.google.androidbrowserhelper.trusted.LauncherActivity > "$out/launch.txt"
 sleep 12
-adb shell uiautomator dump /sdcard/privetek-launch.xml
-adb pull /sdcard/privetek-launch.xml "$out/launch-ui.xml"
 adb exec-out screencap -p > "$out/android-launch.png"
 adb logcat -d -b crash > "$out/crash-log.txt"
+adb shell dumpsys activity activities > "$out/activities.txt"
+for n in $(seq 1 6); do
+  adb shell uiautomator dump /sdcard/privetek-launch.xml || true
+  if adb shell test -s /sdcard/privetek-launch.xml; then break; fi
+  sleep 5
+done
+adb pull /sdcard/privetek-launch.xml "$out/launch-ui.xml"
 if grep -q 'FATAL EXCEPTION' "$out/crash-log.txt"; then exit 1; fi
 # Verify visible page rather than declaring success merely because am start returned.
 grep -Eq 'Ваш цифровой|С возвращением|Email' "$out/launch-ui.xml"
