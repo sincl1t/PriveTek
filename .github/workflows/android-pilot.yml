@@ -6,6 +6,9 @@ on:
   pull_request:
     paths: ['android/**', '.github/workflows/android-pilot.yml']
   workflow_dispatch:
+concurrency:
+  group: android-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -33,6 +36,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > android/evidence/apk-badging.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$APK" > android/evidence/apk-permissions.txt
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" > android/evidence/apk-certificate.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump resources "$APK" > android/evidence/apk-resources.txt
           sha256sum "$APK" android/app/build/outputs/bundle/productionRelease/*.aab > android/evidence/sha256.txt
       - name: Android emulator launch and screenshots
         run: |

@@ -28,7 +28,7 @@ adb exec-out screencap -p > "$out/android-launch.png"
 adb logcat -d -b crash > "$out/crash-log.txt"
 if grep -q 'FATAL EXCEPTION' "$out/crash-log.txt"; then exit 1; fi
 # Verify visible page rather than declaring success merely because am start returned.
-grep -Eq 'PriveTek|Ваш цифровой|С возвращением' "$out/launch-ui.xml"
+grep -Eq 'Ваш цифровой|С возвращением|Email' "$out/launch-ui.xml"
 adb shell am start -W -a android.intent.action.VIEW -d https://test-lk.privetek.ru/demo com.android.chrome > "$out/demo-launch.txt"
 sleep 5
 adb shell uiautomator dump /sdcard/privetek-demo.xml
