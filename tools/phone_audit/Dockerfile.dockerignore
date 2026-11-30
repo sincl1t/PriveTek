@@ -1,0 +1,10 @@
+*
+!/*.py
+!/requirements.txt
+!/requirements-dev.txt
+!/DejaVuSansCondensed.ttf
+!/assets/
+!/assets/**
+!/tools/
+!/tools/phone_audit/
+!/tools/phone_audit/*.py

@@ -1,0 +1,8 @@
+name: privetek-phone-audit
+services:
+  audit:
+    build:
+      context: ../..
+      dockerfile: tools/phone_audit/Dockerfile
+    volumes:
+      - ../../reports/phone-audit:/artifacts
