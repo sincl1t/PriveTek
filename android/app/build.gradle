@@ -1,0 +1,33 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'ru.privetek.app'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'ru.privetek.app'
+        minSdk 24
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+    }
+    flavorDimensions 'environment'
+    productFlavors {
+        pilot {
+            dimension 'environment'
+            applicationIdSuffix '.pilot'
+            manifestPlaceholders = [webHost: 'test-lk.privetek.ru']
+            resValue 'string', 'app_name', 'PriveTek Тест'
+            resValue 'string', 'launch_url', 'https://test-lk.privetek.ru/account'
+        }
+        production {
+            dimension 'environment'
+            manifestPlaceholders = [webHost: 'lk.privetek.ru']
+            resValue 'string', 'app_name', 'PriveTek'
+            resValue 'string', 'launch_url', 'https://lk.privetek.ru/account'
+        }
+    }
+    buildTypes {
+        debug { }
+        release { minifyEnabled false }
+    }
+}
+dependencies { implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0' }
