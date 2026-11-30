@@ -36,9 +36,14 @@ adb logcat -d -b crash > "$out/crash-log.txt"
 adb shell dumpsys activity activities > "$out/activities.txt"
 for n in $(seq 1 6); do
   adb shell uiautomator dump /sdcard/privetek-launch.xml || true
-  if adb shell test -s /sdcard/privetek-launch.xml; then break; fi
+  if adb shell test -s /sdcard/privetek-launch.xml; then
+    adb pull /sdcard/privetek-launch.xml "$out/launch-ui.xml"
+    if grep -Eq 'Ваш цифровой|С возвращением|Email' "$out/launch-ui.xml"; then break; fi
+  fi
   sleep 5
 done
+adb exec-out screencap -p > "$out/android-launch.png"
+adb logcat -d -b crash > "$out/crash-log.txt"
 adb pull /sdcard/privetek-launch.xml "$out/launch-ui.xml"
 if grep -q 'FATAL EXCEPTION' "$out/crash-log.txt"; then exit 1; fi
 # Verify visible page rather than declaring success merely because am start returned.
