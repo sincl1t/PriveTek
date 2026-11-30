@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Non-production Android launch check. No credentials, real search or provider calls.
 set -euo pipefail
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 out="$PWD/android/evidence"
 mkdir -p "$out"
 sdkmanager 'system-images;android-36;google_apis_playstore;x86_64'
