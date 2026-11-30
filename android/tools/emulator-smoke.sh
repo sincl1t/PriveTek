@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Non-production Android launch check. No credentials, real search or provider calls.
+set -euo pipefail
+out="$PWD/android/evidence"
+mkdir -p "$out"
+sdkmanager 'system-images;android-36;google_apis_playstore;x86_64'
+echo no | avdmanager create avd --force --name privetek-pilot --package 'system-images;android-36;google_apis_playstore;x86_64' --device pixel_5
+"$ANDROID_HOME/emulator/emulator" -avd privetek-pilot -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$out/emulator.log" 2>&1 &
+trap 'adb emu kill || true' EXIT
+timeout 180 adb wait-for-device
+for n in $(seq 1 90); do
+  if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+  sleep 2
+done
+test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+adb shell input keyevent 82
+adb shell pm list packages com.android.chrome | grep -q com.android.chrome
+adb shell am set-debug-app --persistent com.android.chrome
+# Only dismiss browser onboarding on the ephemeral emulator, without sign-in/sync.
+adb shell 'echo "chrome --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line'
+adb install -r android/app/build/outputs/apk/pilot/debug/app-pilot-debug.apk
+adb shell am start -W -n ru.privetek.app.pilot/com.google.androidbrowserhelper.trusted.LauncherActivity > "$out/launch.txt"
+sleep 12
+adb shell uiautomator dump /sdcard/privetek-launch.xml
+adb pull /sdcard/privetek-launch.xml "$out/launch-ui.xml"
+adb exec-out screencap -p > "$out/android-launch.png"
+adb logcat -d -b crash > "$out/crash-log.txt"
+if grep -q 'FATAL EXCEPTION' "$out/crash-log.txt"; then exit 1; fi
+# Verify visible page rather than declaring success merely because am start returned.
+grep -Eq 'PriveTek|Ваш цифровой|С возвращением' "$out/launch-ui.xml"
+adb shell am start -W -a android.intent.action.VIEW -d https://test-lk.privetek.ru/demo com.android.chrome > "$out/demo-launch.txt"
+sleep 5
+adb shell uiautomator dump /sdcard/privetek-demo.xml
+adb pull /sdcard/privetek-demo.xml "$out/demo-ui.xml"
+adb exec-out screencap -p > "$out/android-demo.png"

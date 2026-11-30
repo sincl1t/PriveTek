@@ -11,7 +11,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -34,7 +34,12 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$APK" > android/evidence/apk-permissions.txt
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" > android/evidence/apk-certificate.txt
           sha256sum "$APK" android/app/build/outputs/bundle/productionRelease/*.aab > android/evidence/sha256.txt
+      - name: Android emulator launch and screenshots
+        run: |
+          sudo chmod 666 /dev/kvm
+          bash android/tools/emulator-smoke.sh
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: privetek-android-pilot
           retention-days: 3
