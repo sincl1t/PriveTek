@@ -4,8 +4,11 @@ set -euo pipefail
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 out="$PWD/android/evidence"
 mkdir -p "$out"
+export ANDROID_AVD_HOME="$RUNNER_TEMP/privetek-avd"
+mkdir -p "$ANDROID_AVD_HOME"
 sdkmanager 'system-images;android-36;google_apis_playstore;x86_64'
-echo no | avdmanager create avd --force --name privetek-pilot --package 'system-images;android-36;google_apis_playstore;x86_64' --device pixel_5
+echo no | avdmanager create avd --force --name privetek-pilot --package 'system-images;android-36;google_apis_playstore;x86_64' --device pixel_5 --path "$ANDROID_AVD_HOME/privetek-pilot.avd"
+printf 'path=%s\n' "$ANDROID_AVD_HOME/privetek-pilot.avd" > "$ANDROID_AVD_HOME/privetek-pilot.ini"
 "$ANDROID_HOME/emulator/emulator" -avd privetek-pilot -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$out/emulator.log" 2>&1 &
 trap 'adb emu kill || true' EXIT
 timeout 180 adb wait-for-device
