@@ -535,6 +535,22 @@ def page():
     return FileResponse(ASSETS / 'index.html', headers=HEADERS)
 
 
+@router.get('/account/manifest.webmanifest', include_in_schema=False)
+def pwa_manifest():
+    return FileResponse(ASSETS / 'manifest.webmanifest', media_type='application/manifest+json', headers=HEADERS)
+
+
+@router.get('/account/sw.js', include_in_schema=False)
+def pwa_worker():
+    return FileResponse(ASSETS / 'sw.js', media_type='application/javascript',
+                        headers={**HEADERS, 'Service-Worker-Allowed': '/account'})
+
+
+@router.get('/account/offline', include_in_schema=False)
+def pwa_offline():
+    return FileResponse(ASSETS / 'offline.html', headers=HEADERS)
+
+
 @router.get('/demo', include_in_schema=False)
 def demo_page():
     return FileResponse(ASSETS / 'demo.html', headers=HEADERS)
@@ -542,7 +558,7 @@ def demo_page():
 
 @router.get('/account/assets/{name}', include_in_schema=False)
 def asset(name: str):
-    allowed = {'workspace.css':'text/css', 'account-home.js':'application/javascript', 'landing.css':'text/css', 'landing-presentation.js':'application/javascript', 'demo.css':'text/css', 'report-ui.js':'application/javascript', 'search-modes.js':'application/javascript', 'report-download.js':'application/javascript', 'phone-auth.js':'application/javascript', 'subscription-core.js':'application/javascript', 'subscriptions.js':'application/javascript', 'account-profile.js':'application/javascript', 'account-nav.js':'application/javascript', 'report-chat.js':'application/javascript', 'start.js':'application/javascript', 'landing-handoff.js':'application/javascript', 'account.css': 'text/css', 'account.js': 'application/javascript',
+    allowed = {'pwa.js':'application/javascript', 'pwa.css':'text/css', 'pwa-192.png':'image/png', 'pwa-512.png':'image/png', 'workspace.css':'text/css', 'account-home.js':'application/javascript', 'landing.css':'text/css', 'landing-presentation.js':'application/javascript', 'demo.css':'text/css', 'report-ui.js':'application/javascript', 'search-modes.js':'application/javascript', 'report-download.js':'application/javascript', 'phone-auth.js':'application/javascript', 'subscription-core.js':'application/javascript', 'subscriptions.js':'application/javascript', 'account-profile.js':'application/javascript', 'account-nav.js':'application/javascript', 'report-chat.js':'application/javascript', 'start.js':'application/javascript', 'landing-handoff.js':'application/javascript', 'account.css': 'text/css', 'account.js': 'application/javascript',
                'brand-logo.png': 'image/png', 'brand-background.jpg': 'image/jpeg',
                'tildasans.woff2': 'font/woff2'}
     if name not in allowed:
