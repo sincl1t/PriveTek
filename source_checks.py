@@ -66,6 +66,15 @@ AMAZON_EMAIL_PASSWORD_CLASSES = frozenset({
     'ap-locale-en_US', 'auth-autofocus', 'auth-disable-button-on-submit', 'auth-pagelet-container',
     'auth-real-time-validation', 'auth-required-field', 'auth-validate-form', 'auth-workflow',
 })
+AMAZON_PHONE_PASSWORD_CLASSES = AMAZON_EMAIL_PASSWORD_CLASSES | {'a-spacing-top-medium'}
+AMAZON_PHONE_REGISTRATION_CLASSES = AMAZON_EMAIL_PASSWORD_CLASSES | {
+    'a-button-text', 'a-declarative', 'a-padding-none', 'a-size-medium-plus',
+    'a-spacing-small', 'a-spacing-top-base', 'a-text-center', 'aok-relative',
+    'ax-challenge-layout-content-container', 'ax-content-container', 'ax-stack',
+    'ax-stack--column', 'ax-stack--gap-ExtraLarge', 'ax-stack--gap-Medium',
+    'ax-stack-item', 'ax-stack-item--spacing-Base',
+}
+AMAZON_CREATE_ACCOUNT_CAPTION = 'proceed to create an account'
 
 
 def amazon_visible(element):
@@ -76,22 +85,16 @@ def amazon_visible(element):
     )
 
 
-def amazon_confirmed_visible(element):
+def amazon_confirmed_visible(element, *, allowed_classes=AMAZON_EMAIL_PASSWORD_CLASSES):
     """Unknown CSS or inactive ancestors are not evidence of an active UI step."""
     return amazon_visible(element) and not any(
         node.has_attr('disabled') or node.has_attr('inert') or node.get('style')
-        or not AMAZON_EMAIL_PASSWORD_CLASSES.issuperset(node.get('class', ()))
+        or not allowed_classes.issuperset(node.get('class', ()))
         for node in (element, *element.parents)
     )
 
 
-def amazon_email_password_step(soup, response_url):
-    forms = soup.select('form[name="signIn"][method="post"]')
-    # The reference step has no inline stylesheet. The HTML parser cannot
-    # establish whether additional rules hide a control.
-    if len(forms) != 1 or soup.select_one('style') is not None:
-        return False
-    form = forms[0]
+def amazon_password_form(form, response_url, *, allowed_classes):
     target = urlparse(urljoin(str(response_url), form.get('action', '')))
     if target.scheme != 'https' or target.netloc != 'www.amazon.com' or target.path != '/ap/signin':
         return False
@@ -110,9 +113,68 @@ def amazon_email_password_step(soup, response_url):
         if len(controls) != 1:
             return False
         control = controls[0]
-        if not amazon_confirmed_visible(control):
+        if not amazon_confirmed_visible(control, allowed_classes=allowed_classes):
             return False
     return True
+
+
+def amazon_password_step(soup, response_url, *, phone_number):
+    # The HTML parser cannot establish whether extra stylesheet rules hide controls.
+    if soup.select_one('style') is not None:
+        return False
+    forms = soup.select('form[name="signIn"][method="post"]')
+    if not phone_number and len(forms) != 1:
+        return False
+    allowed_classes = AMAZON_PHONE_PASSWORD_CLASSES if phone_number else AMAZON_EMAIL_PASSWORD_CLASSES
+    return sum(amazon_password_form(form, response_url, allowed_classes=allowed_classes) for form in forms) == 1
+
+
+def amazon_phone_registration_step(heading, response_url):
+    classes = AMAZON_PHONE_REGISTRATION_CLASSES
+    container = heading.find_parent(class_='ax-challenge-layout-content-container')
+    if container is None or not amazon_confirmed_visible(heading, allowed_classes=classes):
+        return False
+    forms = container.select('form[method="post"]')
+    if len(forms) != 1:
+        return False
+    form = forms[0]
+    target = urlparse(urljoin(str(response_url), form.get('action', '')))
+    if (target.scheme != 'https' or target.netloc not in ('www.amazon.com', 'www.amazon.com:443')
+            or target.path != '/ap/register'):
+        return False
+    submits = form.select('span.a-button-inner > input.a-button-input[type="submit"]')
+    if len(submits) != 1:
+        return False
+    submit = submits[0]
+    if not amazon_confirmed_visible(submit, allowed_classes=classes):
+        return False
+    # The active input refers to a sibling caption marked aria-hidden in the browser snapshot.
+    label_ids = submit.get('aria-labelledby', '').split()
+    labels = submit.parent.select(':scope > span.a-button-text[id]')
+    return any(
+        label['id'] in label_ids
+        and classes.issuperset(label.get('class', ()))
+        and not any(label.has_attr(attr) for attr in ('hidden', 'disabled', 'inert', 'style'))
+        and ' '.join(label.stripped_strings).casefold() == AMAZON_CREATE_ACCOUNT_CAPTION
+        for label in labels
+    )
+
+
+def amazon_new_account_step(soup, response_url, *, phone_number):
+    if soup.select_one('style') is not None:
+        return False
+    headings = [
+        node for node in soup.select('h1, h2')
+        if ' '.join(node.stripped_strings).replace('’', "'").casefold() == "looks like you're new to amazon"
+    ]
+    if any(amazon_confirmed_visible(heading) for heading in headings) and any(
+        amazon_confirmed_visible(node)
+        and ' '.join((node.get('value') or node.get_text(' ', strip=True)).split()).casefold()
+        == AMAZON_CREATE_ACCOUNT_CAPTION
+        for node in soup.select('button, input[type="submit"]')
+    ):
+        return True
+    return phone_number and any(amazon_phone_registration_step(heading, response_url) for heading in headings)
 
 
 def amazon_result(soup, response_url, *, phone_number):
@@ -120,21 +182,13 @@ def amazon_result(soup, response_url, *, phone_number):
     if invalid_phone is not None and amazon_visible(invalid_phone):
         raise Unavailable('Amazon отклонил номер телефона; проверка не выполнена.')
 
-    new_account = soup.select_one('style') is None and any(
-        amazon_confirmed_visible(node) and ' '.join(node.stripped_strings).replace('’', "'").casefold() == "looks like you're new to amazon"
-        for node in soup.select('h1, h2')
-    ) and any(
-        amazon_confirmed_visible(node) and ' '.join((node.get('value') or node.get_text(' ', strip=True)).split()).casefold()
-        == 'proceed to create an account'
-        for node in soup.select('button, input[type="submit"]')
-    )
-
+    new_account = amazon_new_account_step(soup, response_url, phone_number=phone_number)
     if new_account and not any(
         node.get('id') != 'auth-credential-autofill-hint' and not node.has_attr('disabled') and amazon_visible(node)
         for node in soup.select('input[type="password"]')
     ):
         return False
-    if not new_account and not phone_number and amazon_email_password_step(soup, response_url):
+    if not new_account and amazon_password_step(soup, response_url, phone_number=phone_number):
         return True
     raise Unavailable('Amazon не вернул распознаваемый результат; наличие аккаунта неизвестно.')
 

@@ -8,6 +8,16 @@ from phone_audit import run_audit
 
 
 @pytest.mark.parametrize(('scenario', 'reply', 'status', 'caption', 'outcome'), [
+    ('linked', httpx.Response(200, text='<form name="signIn" method="post" action="/ap/signin">'
+                                        '<input id="ap_email" name="email" type="hidden"></form>'
+                                        '<form name="signIn" method="post" action="/ap/signin">'
+                                        '<input id="ap_email" name="email" type="hidden">'
+                                        '<label for="ap_password">Password</label>'
+                                        '<input id="ap_password" name="password" type="password" '
+                                        'autocomplete="current-password">'
+                                        '<span class="a-spacing-top-medium">'
+                                        '<input id="signInSubmit" type="submit"></span></form>'),
+     'possible', 'Возможная регистрация', 'Совпало с ожиданием'),
     ('linked', httpx.Response(302, headers={'Location': '/ax/aaut/verify/ap/challenge?token=private'}),
      'unavailable', 'Проверка недоступна', 'Проверка недоступна'),
     ('unlinked', httpx.Response(200, text="<h1>Looks like you're new to Amazon</h1>"
