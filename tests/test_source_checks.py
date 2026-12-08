@@ -56,19 +56,27 @@ def test_amazon_result(body,expected):
     assert out[0]['exists'] is expected
 
 
-@pytest.mark.parametrize('container_class,styles,phone,expected', [
-    ('a-section', '', False, 'possible'),
-    ('unknown-layout', '', False, 'unavailable'),
-    ('a-section', '<style>.a-section { display: none }</style>', False, 'unavailable'),
-    ('a-section', '', True, 'unavailable'),
+@pytest.mark.parametrize('container_class,styles,phone,extra_form,expected', [
+    ('a-section', '', False, '', 'possible'),
+    ('unknown-layout', '', False, '', 'unavailable'),
+    ('a-section', '<style>.a-section { display: none }</style>', False, '', 'unavailable'),
+    ('a-section', '', True, '', 'possible'),
+    ('a-section', '', True, 'secondary', 'possible'),
+    ('a-section', '', True, 'duplicate', 'unavailable'),
+    ('a-section', '', False, 'secondary', 'unavailable'),
 ])
-def test_amazon_password_step_requires_confirmed_email_markup(container_class, styles, phone, expected):
+def test_amazon_password_step_counts_eligible_forms(container_class, styles, phone, extra_form, expected):
     password_step = (f'{styles}<form name="signIn" method="post" action="/ap/signin">'
                      '<input id="ap_email" name="email" type="hidden">'
                      '<input id="ap-credential-autofill-hint" name="email" type="text" class="a-input-text hide">'
                      f'<div class="{container_class}"><label for="ap_password">Password</label>'
                      '<input id="ap_password" name="password" type="password" autocomplete="current-password">'
                      '<input id="signInSubmit" type="submit"></div></form>')
+    if extra_form == 'secondary':
+        password_step = ('<form name="signIn" method="post" action="/ap/signin">'
+                         '<input id="ap_email" name="email" type="hidden"></form>' + password_step)
+    elif extra_form == 'duplicate':
+        password_step *= 2
 
     async def phone_lookup(_email, client, out):
         await sources.amazon_phone('2025550123', '1', client, out)
@@ -211,3 +219,33 @@ def test_amazon_explicit_registration_step_is_still_not_found(phone):
     screen = "<div class='a-section'><h1>Looks like you're new to Amazon</h1><button>Proceed to create an account</button></div>"
     assert sources.amazon_result(BeautifulSoup(screen, 'html.parser'),
                                  'https://www.amazon.com/ax/claim', phone_number=phone) is False
+
+
+@pytest.mark.parametrize('action,label_id,submit_attrs,layout_attrs,phone,recognized', [
+    ('/ap/register', 'create-label', '', '', True, True),
+    ('https://www.amazon.com:443/ap/register', 'create-label', '', '', True, True),
+    ('/ap/register', 'other-label', '', '', True, False),
+    ('/ap/register', 'create-label', 'disabled', '', True, False),
+    ('/ap/register', 'create-label', '', 'inert', True, False),
+    ('https://example.invalid/ap/register', 'create-label', '', '', True, False),
+    ('https://www.amazon.com:8443/ap/register', 'create-label', '', '', True, False),
+    ('/ap/register', 'create-label', '', '', False, False),
+])
+def test_amazon_recognizes_linked_registration_caption(action, label_id, submit_attrs, layout_attrs, phone, recognized):
+    from bs4 import BeautifulSoup
+
+    screen = (
+        f'<div class="ax-challenge-layout-content-container" {layout_attrs}>'
+        '<h1 class="a-size-medium-plus">Looks like you’re new to Amazon</h1>'
+        f'<form method="post" action="{action}">'
+        '<span class="a-button-inner">'
+        f'<input type="submit" class="a-button-input" aria-labelledby="{label_id}" {submit_attrs}>'
+        '<span class="a-button-text" id="create-label" aria-hidden="true">Proceed to create an account</span>'
+        '</span></form></div>'
+    )
+    soup = BeautifulSoup(screen, 'html.parser')
+    if recognized:
+        assert sources.amazon_result(soup, 'https://www.amazon.com/ax/claim/intent', phone_number=phone) is False
+    else:
+        with pytest.raises(sources.Unavailable):
+            sources.amazon_result(soup, 'https://www.amazon.com/ax/claim/intent', phone_number=phone)
