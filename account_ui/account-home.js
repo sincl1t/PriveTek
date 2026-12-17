@@ -106,6 +106,7 @@ function footprintFrame(size, t, liftTime) {
 }
 
 function followFootprint(stage, motion, clock) {
+  const playbackRate = 0.8;
   const prism = stage.querySelector('.light-prism');
   const pause = document.querySelector('.motion-toggle input');
   const links = ['username','phone','email'].map((kind,i)=>({
@@ -150,7 +151,7 @@ function followFootprint(stage, motion, clock) {
   }
   function tick(now) {
     if (disposed || !stage.isConnected) return;
-    const dt = last == null ? 0 : Math.min(.05,(now-last)/1000);
+    const dt = last == null ? 0 : Math.min(.05,(now-last)/1000) * playbackRate;
     last = now;
     if (!hovering && !touching && !keyboard) clock.orbit += dt;
     clock.lift += dt;
