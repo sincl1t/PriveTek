@@ -7,6 +7,17 @@ function reportUiText(tag, className, text) {
   return element;
 }
 
+// Decorative only. The adjacent status text is the source of truth.
+function buildSearchScan(phase) {
+  const scan = reportUiText('span', 'search-scan', '');
+  scan.setAttribute('aria-hidden', 'true');
+  scan.setAttribute('data-phase', phase);
+  const prism = reportUiText('span', 'light-prism', '');
+  for (let i = 0; i < 3; i++) prism.append(document.createElement('i'));
+  scan.append(reportUiText('span', 'scan-beam', ''), prism);
+  return scan;
+}
+
 function buildReportProgress(job) {
   const status = typeof job.status === 'string' ? job.status : '';
   const available = job.report_available === true;
@@ -23,7 +34,9 @@ function buildReportProgress(job) {
   };
   const known = Object.prototype.hasOwnProperty.call(messages, status);
   const block = reportUiText('div', 'report-progress', '');
-  block.append(reportUiText('p', 'report-progress-caption', known ? messages[status] : 'Статус обработки уточняется.'));
+  const caption = reportUiText('p', 'report-progress-caption', known ? messages[status] : 'Статус обработки уточняется.');
+  if (known && !terminal) caption.append(buildSearchScan(status));
+  block.append(caption);
   const list = reportUiText('ol', 'report-progress-steps', '');
   list.setAttribute('aria-label', 'Этапы подготовки отчёта');
   const searchDone = available || later || status === 'generating_report';

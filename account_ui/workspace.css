@@ -287,3 +287,100 @@ body.account-ready {
 @keyframes pt-ray {from {transform:scale(0);opacity:0}}
 @keyframes pt-signal {from {transform:translateX(0)} to {transform:translateX(var(--travel))}}
 @keyframes pt-node {42% {border-color:#bdffff;box-shadow:0 0 26px #64caff61,inset 0 0 18px #65d8ff3b}}
+
+/* A fixed wash behind the workspace, never over the content or touch targets. */
+.account-aurora,.motion-toggle {display:none}
+body.account-ready {isolation:isolate}
+.account-ready .account-aurora {
+  display:block;position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;
+}
+.account-aurora::before,.account-aurora::after {
+  content:"";position:absolute;inset:-12% -10% auto;height:clamp(380px,65vh,840px);
+  background:
+    radial-gradient(ellipse 52% 74% at 63% -21%,transparent 75%,#397fe625 92%,#72ceff30 98%,#458afa18 106%,transparent 121%),
+    radial-gradient(ellipse 36% 58% at 75% 16%,#3777e850,transparent 90%);
+}
+.account-aurora::after {
+  inset:auto auto -24% -28%;width:65%;height:100%;
+  background:radial-gradient(ellipse closest-side,#208da133,transparent);
+}
+.motion-toggle {
+  position:relative;place-items:center;flex:none;width:42px;height:42px;
+  color:#bedefa;border:1px solid #486481;border-radius:50%;background:#102135;
+}
+.motion-toggle input {position:absolute;inset:0;margin:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.motion-toggle:focus-within {outline:3px solid #b9e1ff;outline-offset:3px}
+.motion-toggle span {pointer-events:none;width:10px;height:13px;border-inline:3px solid currentColor}
+.motion-toggle input:checked + span {width:0;height:0;margin-left:3px;border:7px solid transparent;border-right:0;border-left:11px solid currentColor}
+
+.account-ready .profile-chat-log {position:relative}
+.account-ready .profile-chat-bubble:has(.search-scan) {width:100%}
+.report-chat-progress + p:empty {display:none}
+.profile-chat-bubble .report-progress-caption {margin-bottom:12px}
+.search-scan {
+  --beam:#76d6ff;
+  position:relative;display:block;overflow:hidden;height:86px;margin-top:12px;
+  border-radius:12px;border:1px solid #315070;
+  background:
+    radial-gradient(ellipse 55% 120% at 50% 50%,#24599c75,transparent),
+    radial-gradient(circle,#4877a54a 1px,transparent 1.2px) center / 14px 14px,#0b1727;
+}
+.search-scan::before,.search-scan::after {
+  content:"";position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);
+  border:1px solid #82caff50;width:66px;height:66px;border-radius:50%;
+}
+.search-scan::after {width:110px;height:110px;border-color:#82caff30;border-style:dashed}
+.search-scan .light-prism {width:37px;height:36px}
+.scan-beam {
+  position:absolute;inset:50% 0 auto;height:1px;
+  background:linear-gradient(90deg,transparent,var(--beam),transparent);
+}
+.scan-beam::before {
+  content:"";position:absolute;top:-42px;left:0;height:84px;width:25%;
+  background:
+    linear-gradient(var(--beam),var(--beam)) center / 2px 100% no-repeat,
+    linear-gradient(90deg,transparent,#74bdff18 30%,#74bdff88 50%,#74bdff18 70%,transparent);
+  mask-image:radial-gradient(ellipse closest-side,#000,transparent);
+  transform:translateX(150%);
+}
+.search-scan[data-phase="accepted"] .scan-beam::before {display:none}
+.search-scan[data-phase="generating_report"] {--beam:#c4b8ff}
+.search-scan[data-phase="sending"] {--beam:#90ffe4}
+.report-chat-progress[data-paused="true"] .search-scan {display:none}
+@media (max-width:600px) {
+  .account-aurora::after {display:none}
+  .search-scan {height:68px}
+  .search-scan .light-prism {width:31px;height:30px}
+  .search-scan::before {width:54px;height:54px}
+}
+@media (max-width:360px) {
+  .report-progress-steps {grid-template-columns:1fr;gap:4px}
+  .report-progress-steps li {display:grid;grid-template-columns:14px 1fr;gap:1px 5px;padding-top:4px}
+  .report-step-number {grid-row:span 2}
+  .report-step-value {grid-column:2}
+}
+@media (prefers-reduced-motion:no-preference) {
+  @supports selector(:has(input)) {
+    .account-ready .motion-toggle {display:grid}
+    .account-aurora::before {animation:pt-drift 19s ease-in-out infinite alternate}
+    .account-aurora::after {animation:pt-drift 24s ease-in-out infinite alternate-reverse}
+    .search-scan .light-prism {animation:pt-breathe 2.6s ease-in-out infinite alternate}
+    .scan-beam::before {animation:pt-sweep 3.2s ease-in-out infinite alternate}
+    [data-phase="sending"] .scan-beam::before {animation-direction:normal}
+    .search-answer {animation:pt-reveal .32s ease-out}
+    .account-ready:has(.motion-toggle input:checked) :is(.account-aurora,.scan-beam)::before,
+    .account-ready:has(.motion-toggle input:checked) .account-aurora::after,
+    .account-ready:has(.motion-toggle input:checked) .search-scan .light-prism {animation-play-state:paused}
+    .account-ready:has(.motion-toggle input:checked) .search-answer {animation:none}
+  }
+}
+@keyframes pt-drift {
+  from {transform:translate(-5%,-6%);opacity:.65}
+  to {transform:translate(6%,7%);opacity:1}
+}
+@keyframes pt-breathe {from {scale:.93;opacity:.82} to {scale:1.04}}
+@keyframes pt-sweep {
+  from {transform:translateX(-45%);opacity:0}
+  18%,82% {opacity:1}
+  to {transform:translateX(345%);opacity:0}
+}
