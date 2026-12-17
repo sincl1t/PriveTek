@@ -70,6 +70,7 @@
   }
   function renderHeader() {
     const name = saved.display_name || 'Мой аккаунт';
+    $('dashboard-title').textContent = saved.display_name ? 'Здравствуйте, ' + saved.display_name + '!' : 'Ваш цифровой след';
     // Keep the button's decorative status dot while replacing only its initials.
     toggle.className = 'avatar-button avatar-' + saved.avatar_theme;
     $('profile-initials').textContent = initials(saved.display_name);

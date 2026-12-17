@@ -194,7 +194,7 @@ function homeSteps({snapshot, job, mfa, quickAvailable}, actions) {
   } else {
     const remaining = snapshot.findings.filter(item => item.decision !== 'not_mine'
       && item.next_steps?.actions?.some(task => !task.completed));
-    const priority = remaining.find(item => item.kind === 'breach') || remaining[0];
+    const priority = remaining.find(item => reviewGroup(item) === 'breach') || remaining[0];
     if (priority) {
       step(priority.next_steps.title, priority.source, priority.kind === 'breach' ? '!' : '↗',
         ()=>actions.identity(job.id, priority.id));
@@ -303,7 +303,216 @@ function exampleMap() {
   return details;
 }
 
-function buildAccountHome({state, job, quickAvailable, snapshot, snapshotError, mfa, group}, actions) {
+// A risk card groups findings for review. It does not infer a person's identity.
+const reviewGroups = [
+  {id:'breach', label:'Утечки', hint:'Сверьте затронутые сервисы', icon:'!'},
+  {id:'signal', label:'Косвенные признаки', hint:'Уточните совпадения', icon:'?'},
+  {id:'public', label:'Публичные данные', hint:'Проверьте видимость', icon:'@'}
+];
+
+function reviewGroup(item) {
+  if (item.evidence === 'indirect_signal' || ['phone','email'].includes(item.kind)) return 'signal';
+  if (item.kind === 'breach') return 'breach';
+  return ['avatar','username'].includes(item.kind) ? 'public' : 'signal';
+}
+
+function protectionPlan(snapshot, job, actions, busy, notice) {
+  const text = reportUiText;
+  const section = text('section','protection','');
+  const items = snapshot.findings.filter(f=>f.decision !== 'not_mine');
+  const tasks = items.flatMap(f=>f.next_steps?.actions || []);
+  const done = tasks.filter(task=>task.completed === true).length;
+  const header = text('div','plan-head','');
+  header.append(text('h2','','План защиты'));
+  if (tasks.length) {
+    const meter = text('progress','plan-meter','');
+    meter.max = tasks.length;
+    meter.value = done;
+    meter.setAttribute('aria-label','Выполненные шаги по находкам');
+    header.append(meter,text('strong','plan-count',done + ' из ' + tasks.length));
+  }
+  section.append(header);
+  if (!items.length) {
+    section.append(text('p','', snapshot.findings.length
+      ? 'Все карточки исключены по вашей отметке. Их можно вернуть в разделе находок.'
+      : 'Нет карточек для разбора. Проверьте, какие источники ответили.'),
+      homeButton('Проверить охват →','text-button',()=>actions.coverage(job.id)));
+    return section;
+  }
+  const filters = text('div','review-cards','');
+  const groups = reviewGroups.map(group=>({...group,items:items.filter(f=>reviewGroup(f)===group.id)}));
+  const all = homeButton('Все находки','text-button',()=>filter(''));
+  const info = text('div','plan-filter','');
+  const status = text('span','','');
+  info.append(status,all);
+  const message = text('p','plan-notice',notice || '');
+  message.setAttribute('role','status');
+  const list = text('div','plan-items','');
+  const more = homeButton('Показать все','text-button plan-more',()=>{
+    list.classList.toggle('expanded');
+    more.textContent = list.classList.contains('expanded') ? 'Свернуть список' : 'Показать все';
+  });
+  const rows = [];
+  for (const group of groups) {
+    const card = homeButton('', 'review-card', ()=>filter(card.getAttribute('aria-pressed') === 'true' ? '' : group.id));
+    card.dataset.group = group.id;
+    card.disabled = !group.items.length;
+    const icon = text('span','review-icon',group.icon);
+    icon.setAttribute('aria-hidden','true');
+    card.append(icon,text('strong','',String(group.items.length)),text('b','',group.label),
+      text('small','',group.items.length ? group.hint : 'Нет карточек'));
+    filters.append(card);
+    group.card = card;
+    for (const item of group.items) {
+      const row = text('details','plan-item','');
+      row.dataset.item = item.id;
+      row.dataset.group = group.id;
+      const steps = item.next_steps?.actions || [];
+      const count = steps.filter(s=>s.completed === true).length;
+      const summary = text('summary','','');
+      const heading = text('span','','');
+      const id = snapshot.identifiers.find(id=>id.id===item.identifier_id);
+      heading.append(text('strong','',item.source + (id?.title ? ' · ' + id.title : '')),
+        text('small','',item.next_steps?.title || 'Сверьте данные'));
+      const tally = text('span','plan-tally',steps.length ? count + ' / ' + steps.length : 'Уточнить');
+      if (steps.length && steps.length === count) tally.className += ' complete';
+      summary.append(heading,tally);
+      const priority = group.id==='breach' ? 'Проверьте в первую очередь' :
+        group.id==='signal' ? 'Нужна сверка' : 'Проверьте видимость';
+      const estimate = group.id==='breach' ? '5–10 мин' : '2–5 мин';
+      const hint = text('p','plan-hint',count===steps.length && steps.length
+        ? 'Все шаги отмечены вами' : priority+' · ориентировочно '+estimate);
+      row.append(summary,hint,buildFindingNextSteps(item,{busy,
+        onToggle:(actionId,completed)=>actions.mark(job.id,item.id,actionId,completed,snapshot.revision)
+      }),homeButton('Открыть карточку →','text-button',()=>actions.identity(job.id,item.id)));
+      rows.push(row);
+      list.append(row);
+    }
+  }
+  function filter(key) {
+    let count = 0;
+    for (const group of groups) group.card.setAttribute('aria-pressed',String(group.id===key));
+    for (const row of rows) {
+      row.hidden = Boolean(key && row.dataset.group !== key);
+      if (!row.hidden) count++;
+      row.dataset.extra = String(count > 3);
+    }
+    more.hidden = count <= 3;
+    all.hidden = !key;
+    status.textContent = (key ? groups.find(g=>g.id===key).label : 'Все находки') + ' · ' + count;
+  }
+  filter('');
+  section.append(filters, info, message, list, more,
+    text('p','plan-note','В плане только карточки этого отчёта без отметки «Не моё». Выполненные шаги сохраняются с отчётом и не подтверждают устранение риска.'));
+  return section;
+}
+
+// Compare the same checks, not opaque graph IDs (username order may change).
+// The account fixes its email. A masked phone cannot establish equality.
+function comparisonRows(snapshot) {
+  const entries = snapshot?.coverage?.entries;
+  if (!Array.isArray(entries) || !Array.isArray(snapshot.identifiers) || snapshot.coverage.omitted || snapshot.omitted) return null;
+  const rows = new Map();
+  const names = snapshot.identifiers.filter(i=>i.kind==='username').map(i=>i.title);
+  for (const row of entries) {
+    if (!row?.source || !['breach','avatar','email','phone','username'].includes(row.kind)) return null;
+    const name = row.kind==='username' ? row.query_username || names[0] : '';
+    if (row.kind==='username' && (!name || !names.includes(name))) return null;
+    const key = JSON.stringify([row.source,row.kind,name]);
+    const prior = rows.get(key);
+    const status = prior && prior.status !== row.status ? 'unknown' : row.status;
+    const label = {email:'почта',avatar:'аватар',breach:'утечки',phone:'телефон',username:name}[row.kind];
+    rows.set(key,{status,kind:row.kind,title:row.source+' · '+label});
+  }
+  return rows;
+}
+
+function compareChecks(previous, current) {
+  const before = comparisonRows(previous), after = comparisonRows(current);
+  if (!before || !after || !before.size || !after.size) return null;
+  const result = {added:[], absent:[], lost:[], changed:[], excluded:[], same:0};
+  const known = status=>['found','not_found','possible'].includes(status);
+  for (const key of new Set([...after.keys(),...before.keys()])) {
+    const a=before.get(key), b=after.get(key);
+    const {title,kind}=b || a;
+    if (kind==='phone' || !a || !b) result.excluded.push(title);
+    else if (!known(b.status) && known(a.status)) result.lost.push(title);
+    else if (!known(a.status) || !known(b.status)) result.excluded.push(title);
+    else if (a.status===b.status) result.same++;
+    else if (a.status==='not_found' && b.status==='found') result.added.push(title);
+    else if (a.status==='found' && b.status==='not_found') result.absent.push(title);
+    else {
+      const labels={found:'находка',possible:'возможное совпадение',not_found:'без находок'};
+      result.changed.push(title+' · '+labels[a.status]+' → '+labels[b.status]);
+    }
+  }
+  return result;
+}
+
+function shortReportDate(job) {
+  const date = new Date(job.created_at);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'});
+}
+
+function comparisonCard({previous, previousJob, previousError, job, snapshot, mfa}, actions) {
+  const text=reportUiText;
+  const card=text('section','report-comparison','');
+  card.append(text('h2','','Что изменилось'));
+  if (!previousJob || !previous) {
+    card.append(text('p','',previousError ? 'Предыдущий отчёт не загрузился.' : previousJob
+      ? 'Загружаем предыдущую проверку…' : 'Сравнение появится, когда в истории будут две доступные проверки с результатами.'));
+    if (previousError) card.append(homeButton('Повторить загрузку','text-button',actions.retry));
+    return card;
+  }
+  card.append(text('p','compare-dates',shortReportDate(previousJob)+' → '+shortReportDate(job)));
+  const diff = compareChecks(previous,snapshot);
+  if (!diff) {
+    card.append(text('p','','Для сравнения не хватает полных данных об источниках.'));
+    return card;
+  }
+  const eligible = diff.added.length + diff.absent.length + diff.changed.length + diff.same;
+  if (!eligible) {
+    card.append(text('p','','Нет одинаковых проверок с определённым ответом в обоих отчётах. Изменение числа находок оценить нельзя.'));
+    if (!diff.lost.length) {
+      card.append(homeButton('Посмотреть охват →','text-button',()=>actions.coverage(job.id)));
+      return card;
+    }
+  }
+  const stats = text('div','compare-stats','');
+  const detail = text('details','compare-detail','');
+  detail.append(text('summary','','Разобрать изменения'));
+  for (const [key,label] of [['added','Новые находки'],['absent','Не повторились'],['lost','Нет ответа'],['changed','Изменился сигнал'],['excluded','Вне сравнения']]) {
+    const entries = diff[key];
+    if ((eligible && ['added','absent','lost'].includes(key)) || entries.length) {
+      const stat=text('div','','');
+      stat.append(text('strong','',String(entries.length)),text('span','',label));
+      stats.append(stat);
+    }
+    if (entries.length) {
+      const list=text('ul','','');
+      for (const title of entries) list.append(text('li','',title));
+      detail.append(text('h3','',label),list);
+    }
+  }
+  detail.append(text('p','','Без изменений: '+diff.same+'. Сравниваем ответы одного источника по тем же данным. Телефоны скрыты маской, поэтому их не сопоставляем. Отличающиеся запросы и проверки без исходного ответа также исключены.'),
+    text('p','','Новая находка означает переход от «без находок» к совпадению в источнике. Дата утечки может быть более ранней. Если совпадение не повторилось, это не доказывает удаление данных.'),
+    homeButton('Охват предыдущей проверки →','text-button',()=>actions.coverage(previousJob.id)));
+  const from = securityIndex(previous,mfa)?.score, to = securityIndex(snapshot,mfa)?.score;
+  if (eligible && from != null && to != null) {
+    const line = text('p','compare-index','Индекс по отчётам: '+from+' → '+to);
+    line.append(text('strong','', (to>from ? '+' : '')+(to-from)));
+    card.append(line);
+    detail.append(text('p','','Обе оценки пересчитаны с текущей защитой входа и сохранёнными отметками каждого отчёта. На разницу влияют состав запросов и доступность источников.'));
+  }
+  card.append(stats);
+  if (diff.absent.length || diff.lost.length) card.append(text('p','compare-reminder',
+    'Проверьте эти источники ещё раз. Отсутствие совпадения или ответа не подтверждает устранение риска.'));
+  card.append(detail);
+  return card;
+}
+
+function buildAccountHome(data, actions) {
+  let {state, job, quickAvailable, snapshot, snapshotError, mfa, group} = data;
   const text = reportUiText;
   const root = text('div','home-overview','');
   if (!/^[0-9a-f]{32}$/.test(job?.id)) job = null;
@@ -322,15 +531,21 @@ function buildAccountHome({state, job, quickAvailable, snapshot, snapshotError, 
   else if (!snapshot) notice = pending ? 'Оценка появится после проверки.' : 'Для оценки нужен отчёт с доступными находками.';
   const primary = text('div','pulse-primary','');
   primary.append(scoreCard(securityIndex(snapshot,mfa),mfa,notice),homeSteps({snapshot,job,mfa,quickAvailable},actions));
+  if (job) {
+    const dateLine = text('div','overview-date','Последняя проверка · ' + shortReportDate(job));
+    if (data.newerJob) dateLine.append(homeButton('Новая заявка · статус →','text-button',actions.reports));
+    root.append(dateLine);
+  }
   root.append(primary);
+  if (snapshot) root.append(protectionPlan(snapshot,job,actions,data.saving,data.planNotice),comparisonCard(data,actions));
 
   const latest = text('section','home-latest','');
-  latest.setAttribute('aria-label','Последняя проверка');
+  latest.setAttribute('aria-label','Сводка последней доступной проверки');
   if (state === 'loading') latest.append(text('h3','','Загружаем последнюю проверку…'));
   else if (state === 'error') latest.append(text('h3','','Не удалось загрузить историю'));
   else if (job) {
     const date = new Date(job.created_at);
-    const title = pending ? 'Проверка ещё обрабатывается' : 'Последняя проверка';
+    const title = pending ? 'Проверка ещё обрабатывается' : 'Сводка отчёта';
     latest.append(text('h3','',title));
     if (!Number.isNaN(date.getTime())) latest.append(text('span','home-date',date.toLocaleString('ru-RU',{dateStyle:'medium',timeStyle:'short'})));
     if (job.summary) latest.append(buildReportOverview(job.summary,{compact:true}));

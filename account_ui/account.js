@@ -66,48 +66,117 @@ function renderHome() {
   homeMotion ??= createHomeMotion();
   const root = $('account-home');
   const helpOpen = root.querySelector('.pulse-help')?.open;
+  const sameReport = home.job && root.dataset.job === home.job.id;
+  const openItems = new Set(Array.from(root.querySelectorAll('.plan-item[open]'),el=>el.dataset.item));
+  const filter = root.querySelector('.review-card[aria-pressed=true]')?.dataset.group;
+  const expanded = root.querySelector('.plan-items.expanded');
+  const comparing = root.querySelector('.compare-detail[open]');
+  const active = document.activeElement;
+  const focusItem = active?.closest?.('.plan-item')?.dataset.item;
+  root.dataset.job = home.job?.id || '';
   root.replaceChildren(buildAccountHome({...home, quickAvailable:homeQuickAvailable}, {
     choose:mode=>document.dispatchEvent(new CustomEvent('account-select-search-mode',{detail:{mode}})),
     reports:()=>openAccountTab('reports',true),
     security:()=>openAccountTab('security',true),
-    identity:openIdentity,
+    identity:openIdentity, mark:savePlanAction,
     coverage:openCoverage,
     selectGroup:kind=>{ home.group = kind; },
     retry:()=>loadJobs(true)
   }));
   if (helpOpen) root.querySelector('.pulse-help').open = true;
+  if (sameReport) {
+    for (const card of root.querySelectorAll('.review-card')) {
+      if (filter === card.dataset.group && !card.disabled) card.click();
+    }
+    const more = root.querySelector('.plan-more');
+    if (expanded && more && !more.hidden) more.click();
+    const detail = root.querySelector('.compare-detail');
+    if (comparing && detail) detail.open = true;
+    for (const row of root.querySelectorAll('.plan-item')) {
+      row.open = openItems.has(row.dataset.item);
+      if (row.dataset.item === focusItem && active.dataset.actionId) {
+        Array.from(row.querySelectorAll('input')).find(el=>el.dataset.actionId === active.dataset.actionId)?.focus({preventScroll:true});
+      }
+    }
+  }
   if (home.state !== 'ready') homeMotion.reset();
   else if (!home.job?.identity_available || home.snapshot || home.snapshotError) presentHome();
   else homeMotion.detach();
 }
 
-async function updateHome(job) {
-  const current = {state:'ready', job, mfa:home.mfa, group:home.job?.id === job?.id ? home.group : null};
+async function updateHome(items) {
+  const valid = items.filter(job=>/^[0-9a-f]{32}$/.test(job.id));
+  const [latest, previousJob] = valid.filter(job=>job.identity_available);
+  const job = latest || valid[0] || null;
   const changed = home.job?.id !== job?.id;
+  const newerJob = Boolean(valid[0] && valid[0]!==job);
+  const current = {state:'ready', job, previousJob, newerJob,
+    mfa:home.mfa, group:changed ? null : home.group, saving:!changed && home.saving};
+  if (!changed && latest) {
+    current.snapshot = home.snapshot;
+    current.planNotice = home.planNotice;
+    if (home.previousJob?.id === previousJob?.id) current.previous = home.previous;
+  }
   home = current;
-  if (!job?.identity_available) {
-    renderHome();
-    return;
-  }
+  if (!latest) return renderHome();
   if (changed) renderHome();
-  try {
-    // The overview only needs saved findings. Skip live catalogue lookups.
-    const snapshot = await api('jobs/'+job.id+'/identity?catalogue=false');
-    if (home !== current || current.snapshot?.revision > snapshot.revision) return;
-    current.snapshot = snapshot;
-  } catch (error) {
-    if (home !== current || current.snapshot) return;
-    if (error.status === 401) return signedOut('Сессия завершилась. Войдите снова.');
-    current.snapshotError = true;
+  // Only saved snapshots belonging to this account. No provider requests.
+  async function load(report, key) {
+    try {
+      const data = await api('jobs/'+report.id+'/identity?catalogue=false');
+      if (home !== current || current[key]?.revision > data.revision) return;
+      if (!Array.isArray(data.findings) || !Array.isArray(data.identifiers)) throw new Error();
+      current[key] = data;
+    } catch (error) {
+      if (home !== current) return;
+      if (error.status === 401) return signedOut('Сессия завершилась. Войдите снова.');
+      current[key] = null;
+      current[key+'Error'] = true;
+    }
   }
-  renderHome();
+  // A new report may poll every few seconds. Keep the saved pair until it changes.
+  if (newerJob && activeStatuses.has(valid[0].status) && current.snapshot && (!previousJob || current.previous)) {
+    return renderHome();
+  }
+  await Promise.all([load(job,'snapshot'), previousJob && load(previousJob,'previous')]);
+  if (home === current) renderHome();
 }
 
 function updateHomeFinding(jobId, snapshot) {
-  if (home.job?.id !== jobId || home.snapshot?.revision >= snapshot.revision) return;
-  home.snapshot = snapshot;
-  home.snapshotError = false;
+  const key = home.job?.id === jobId ? 'snapshot' : home.previousJob?.id === jobId ? 'previous' : null;
+  if (!key || home[key]?.revision >= snapshot.revision) return;
+  home[key] = snapshot;
+  home[key+'Error'] = false;
+  home.planNotice = '';
   renderHome();
+}
+
+async function savePlanAction(jobId, itemId, actionId, completed, revision) {
+  if (home.saving || home.job?.id !== jobId) return renderHome();
+  const ticket = generation;
+  home.saving = true;
+  const plan = $('account-home');
+  const notice = plan.querySelector('.plan-notice');
+  notice.textContent = 'Сохраняем отметку…';
+  // Keep the focused checkbox in place until the server confirms the change.
+  plan.querySelectorAll('.plan-item input').forEach(el=>{if(el!==document.activeElement)el.disabled=true;});
+  try {
+    const data = await api('jobs/'+jobId+'/actions',{method:'PUT',
+      body:JSON.stringify({revision,item_id:itemId,action_id:actionId,completed})});
+    if (ticket !== generation || home.job?.id !== jobId) return;
+    if (!home.snapshot || home.snapshot.revision <= data.revision) home.snapshot = data;
+    home.planNotice = completed ? 'Шаг отмечен как выполненный.' : 'Отметка снята.';
+  } catch (error) {
+    if (ticket !== generation || home.job?.id !== jobId) return;
+    if (error.status===401) return signedOut('Сессия завершилась. Войдите снова.');
+    home.planNotice = 'Не удалось сохранить отметку. ' + error.message;
+    if ([404,409].includes(error.status)) loadJobs(true);
+  } finally {
+    if (ticket===generation && home.job?.id===jobId) {
+      home.saving = false;
+      renderHome();
+    }
+  }
 }
 
 function message(id, text, error = false) { const el = $(id); el.textContent = text; el.classList.toggle('error',error); el.hidden = !text; }
@@ -411,7 +480,7 @@ async function loadJobs(reset=false) {
   try {
     const nextOffset=reset?0:offset; const data=await api('jobs?offset='+nextOffset);
     if(ticket!==generation)return;
-    if(reset)updateHome(data.items.find(job=>/^[0-9a-f]{32}$/.test(job.id)) || null);
+    if(reset)updateHome(data.items);
     const expanded=new Map(Array.from($('jobs-list').querySelectorAll('.job')).map(row=>[row.dataset.id,row.querySelector('.job-details')?.open]));
     if(reset){$('jobs-list').textContent = ''; hasActive=false;}
     data.items.forEach(job=>{if(!/^[0-9a-f]{32}$/.test(job.id))return; if(!$('jobs-list').querySelector('[data-id="'+job.id+'"]')){const row=renderJob(job,expanded.get(job.id)); if(row) $('jobs-list').append(row);}});

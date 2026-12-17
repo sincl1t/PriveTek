@@ -3,7 +3,7 @@ const {readFileSync}=require('node:fs');const {join}=require('node:path');const 
 class Element{constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.classList={add:name=>{this.className+=" "+name;}};this.style={setProperty:(name,value)=>{this.style[name]=value;}};this.attrs={};}set textContent(t){this.children=t?[String(t)]:[];}get textContent(){return this.children.map(c=>typeof c==='string'?c:c.textContent).join(' ');}append(...c){this.children.push(...c);}setAttribute(k,v){this.attrs[k]=v;}}
 const context=createContext({document:{createElement:tag=>new Element(tag)}});
 for(const name of ['report-ui.js','account-home.js'])runInContext(readFileSync(join(__dirname,'../../account_ui',name),'utf8'),context);
-function build(state){const calls=[];context.state=state;context.actions={choose:mode=>calls.push(['choose',mode]),identity:(...args)=>calls.push(['identity',...args]),coverage:id=>calls.push(['coverage',id]),security:()=>calls.push(['security']),reports:()=>calls.push(['reports']),retry:()=>calls.push(['retry'])};return {root:runInContext('buildAccountHome(state,actions)',context),calls};}
+function build(state){const calls=[];context.state=state;context.actions={mark:(...args)=>calls.push(['mark',...args]),choose:mode=>calls.push(['choose',mode]),identity:(...args)=>calls.push(['identity',...args]),coverage:id=>calls.push(['coverage',id]),security:()=>calls.push(['security']),reports:()=>calls.push(['reports']),retry:()=>calls.push(['retry'])};return {root:runInContext('buildAccountHome(state,actions)',context),calls};}
 function nodes(root,tag){return [root,...root.children.filter(x=>typeof x!=='string').flatMap(c=>nodes(c,tag))].filter(x=>x.tag===tag);}
 const job={id:'a'.repeat(32),status:'provider_accepted',created_at:'2026-11-29T10:00:00Z',identity_available:true,report_available:true,summary:{found:2,possible:1,not_found:4,unavailable:1,uncertain:0,disabled:1,skipped:0,total:9,omitted:0}};
 test('overview shows actual saved counts and uses only the guarded PDF download button',()=>{
@@ -81,10 +81,11 @@ test('map filters by identifier, keeps alternative handles and deep-links to the
   assert.equal(button(/Почта/).attrs['aria-pressed'],'true');
   button(/Телефон/).onclick();
   assert.match(root.textContent,/нет связанных карточек/);
-  assert.doesNotMatch(root.textContent,/GitHub/);
+  const map=nodes(root,'section').find(el=>el.className==='footprint');
+  assert.doesNotMatch(map.textContent,/GitHub/);
   button(/Никнеймы/).onclick();
   assert.equal(button(/Почта/).attrs['aria-pressed'],'false');
-  assert.match(root.textContent,/blue.*GitHub.*azure.*GitLab.*Косвенный признак.*Не моё/);
+  assert.match(map.textContent,/blue.*GitHub.*azure.*GitLab.*Косвенный признак.*Не моё/);
   button(/GitLab/).onclick();
   button(/Проверьте данные/).onclick();
   button(/Что проверено/).onclick();
@@ -104,4 +105,69 @@ test('example is separate from real data and loading errors offer a retry',()=>{
   assert.doesNotMatch(failed.root.textContent,/на вымышленных данных|Выполнено шагов/);
   nodes(failed.root,'button').find(el=>el.textContent==='Обновить историю').onclick();
   assert.deepEqual(failed.calls,[['retry']]);
+});
+
+test('plan only counts current actions and passes the saved revision when marking',()=>{
+  const snapshot=fixture();
+  snapshot.revision=7;
+  snapshot.findings[1].next_steps.actions[0].id='a1';
+  const {root,calls}=build({state:'ready',job,snapshot,mfa:true});
+  const meter=nodes(root,'progress')[0];
+  assert.equal(meter.value,1);
+  assert.equal(meter.max,2);
+  const rows=nodes(root,'details').filter(n=>n.className==='plan-item');
+  assert.equal(rows.length,2);
+  assert.equal(rows[0].dataset.item,'second');
+  assert.match(rows[0].textContent,/в первую очередь/);
+  const input=nodes(rows[0],'input')[0];
+  input.checked=true;input.onchange();
+  assert.deepEqual(calls,[['mark',job.id,'second','a1',true,7]]);
+  assert.match(root.textContent,/две доступные проверки/);
+});
+
+function check(source,status,kind='email',query_username='') {return {source,status,kind,query_username};}
+function covered(entries) {return {...fixture(),coverage:{entries,omitted:0}};}
+test('compare identical queries only, separate missing evidence and indirect changes',()=>{
+  const a=covered([check('LeakCheck','not_found','breach'),check('GitHub','found','username','azure'),
+    check('Gravatar','found','avatar'),check('Forum','possible'),check('Test','found'),
+    check('Phone','not_found','phone'),check('Unstable','unavailable'),check('X','found'),check('X','not_found')]);
+  const b=covered([check('LeakCheck','found','breach'),check('GitHub','found','username','blue'),
+    check('Gravatar','not_found','avatar'),check('Forum','found'),check('Test','unavailable'),
+    check('Phone','found','phone'),check('Unstable','found'),check('X','found')]);
+  const diff=context.compareChecks(a,b);
+  assert.deepEqual([...diff.added],['LeakCheck · утечки']);
+  assert.deepEqual([...diff.absent],['Gravatar · аватар']);
+  assert.deepEqual([...diff.lost],['Test · почта']);
+  assert.equal(diff.changed.length,1);
+  assert.equal(diff.excluded.length,5);
+  assert.equal(diff.same,0);
+  assert.equal(context.compareChecks(b,b).same,6);
+  a.coverage.omitted=1;
+  assert.equal(context.compareChecks(a,b),null);
+  assert.equal(context.compareChecks(fixture(),b),null);
+});
+
+test('renumbered nicknames match by value and excluded cards stay out of current plan',()=>{
+  const a=covered([check('GitHub','not_found','username','azure')]);
+  const b=covered([check('GitHub','found','username','azure')]);
+  b.identifiers.reverse();
+  const diff=context.compareChecks(a,b);
+  assert.equal(diff.added.length,1);
+  const {root}=build({state:'ready',job,snapshot:b,mfa:true,previousJob:job,previous:a});
+  assert.match(root.textContent,/Новые находки/);
+  assert.match(root.textContent,/Обе оценки пересчитаны/);
+  assert.equal(nodes(root,'progress')[0].max,2);
+});
+
+test('missing or non-comparable history does not invent a trend',()=>{
+  const snapshot=covered([check('Site','found','phone')]);
+  for (const previous of [undefined,snapshot,fixture()]) {
+    const {root}=build({state:'ready',job,snapshot,mfa:true,previousJob:job,previous,previousError:!previous});
+    assert.doesNotMatch(root.textContent,/Индекс по отчётам|Новые находки/);
+    assert.match(root.textContent,/не загрузился|Нет одинаковых|не хватает полных/);
+  }
+  snapshot.findings.forEach(item=>item.decision='not_mine');
+  const {root}=build({state:'ready',job,snapshot,mfa:true});
+  assert.equal(nodes(root,'progress').length,0);
+  assert.match(root.textContent,/Все карточки исключены/);
 });
