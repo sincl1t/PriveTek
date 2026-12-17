@@ -55,7 +55,15 @@ const activeStatuses = new Set(['accepted','searching','generating_report','send
 let hasActive = false, generation = 0;
 let homeQuickAvailable = false;
 let home = {};
+let homeMotion;
+let pendingHomeMotion = false;
+function presentHome() {
+  pendingHomeMotion = $('identity-dialog').hasAttribute('open');
+  if (pendingHomeMotion) homeMotion.detach();
+  else homeMotion.present($('account-home'), home.job?.id);
+}
 function renderHome() {
+  homeMotion ??= createHomeMotion();
   const root = $('account-home');
   const helpOpen = root.querySelector('.pulse-help')?.open;
   root.replaceChildren(buildAccountHome({...home, quickAvailable:homeQuickAvailable}, {
@@ -68,6 +76,9 @@ function renderHome() {
     retry:()=>loadJobs(true)
   }));
   if (helpOpen) root.querySelector('.pulse-help').open = true;
+  if (home.state !== 'ready') homeMotion.reset();
+  else if (!home.job?.identity_available || home.snapshot || home.snapshotError) presentHome();
+  else homeMotion.detach();
 }
 
 async function updateHome(job) {
@@ -152,7 +163,7 @@ $('auth-form').onsubmit = async event => {
   } catch (error) { message('auth-message',error.message,true); }
   finally { authBusy=false; $('auth-submit').disabled=false; }
 };
-function signedOut(notice='') { homeQuickAvailable=false; home={}; $('account-home').textContent=''; document.body.classList.remove('account-ready'); clearProfileSearch(); document.dispatchEvent(new Event('account-signed-out')); $('counterparty-form').reset(); $('link-check-form').reset(); $('link-check-result').textContent=''; closeCoverage(); resetExtraUsernames(); trackEvent('form_open'); clearMonitor(); closeIdentity(); clearMfaSecrets(); generation++; loading=false; challenge=''; csrf=''; userEmail=''; $('check-form').reset(); $('check-email').value=''; $('dashboard').hidden=true; $('auth-view').hidden=false; $('logout').hidden=true; $('jobs-list').textContent = ''; closeDialog('check-dialog'); switchMode(location.pathname==='/account/register'?'register':'login',notice); updateDraftNotice(); }
+function signedOut(notice='') { homeQuickAvailable=false; home={}; pendingHomeMotion=false; homeMotion?.reset(); $('account-home').textContent=''; document.body.classList.remove('account-ready'); clearProfileSearch(); document.dispatchEvent(new Event('account-signed-out')); $('counterparty-form').reset(); $('link-check-form').reset(); $('link-check-result').textContent=''; closeCoverage(); resetExtraUsernames(); trackEvent('form_open'); clearMonitor(); closeIdentity(); clearMfaSecrets(); generation++; loading=false; challenge=''; csrf=''; userEmail=''; $('check-form').reset(); $('check-email').value=''; $('dashboard').hidden=true; $('auth-view').hidden=false; $('logout').hidden=true; $('jobs-list').textContent = ''; closeDialog('check-dialog'); switchMode(location.pathname==='/account/register'?'register':'login',notice); updateDraftNotice(); }
 
 function assessLink(value) {
   const address = value.trim();
@@ -481,6 +492,7 @@ function closeIdentity() {
   identityGeneration++; identityJob=''; identitySnapshot=null;
   $('identity-items').textContent = ''; $('identity-summary').textContent='';
   delete $('identity-download').dataset.reportUrl; $('identity-download').disabled=true; closeDialog('identity-dialog');
+  if (pendingHomeMotion) presentHome();
 }
 function renderIdentity() {
   const snapshot=identitySnapshot; if(!snapshot)return;
@@ -551,7 +563,18 @@ async function saveIdentity(itemId,decision,actionId,completed) {
     }
     identitySnapshot=snapshot;message('identity-message',actionId?'Действие сохранено. Выполнение отмечено вами.':'Отметка сохранена. Принадлежность указана вами.');
   } catch(error) {if(ticket===identityGeneration){if(error.status===401)signedOut('Сессия завершилась. Войдите снова.');else message('identity-message',error.message,true);}}
-  finally {identityBusy=false;if(ticket===identityGeneration)renderIdentity();}
+  finally {
+    identityBusy = false;
+    if (ticket === identityGeneration) {
+      renderIdentity();
+      if (actionId) {
+        const row = $('identity-'+itemId)?.closest('.identity-item');
+        const input = Array.from(row?.querySelectorAll('input') || []).find(el => el.dataset.actionId === actionId);
+        if (input?.checked && completed) input.classList.add('just-completed');
+        input?.focus({preventScroll:true});
+      }
+    }
+  }
 }
 $('identity-close').onclick=closeIdentity;
 $('identity-dialog').addEventListener('cancel',event=>{event.preventDefault();closeIdentity();});
