@@ -233,11 +233,11 @@ body.account-ready {
   .account-ready .profile-menu button {transition:background-color .18s}
 
   /* One short pass on entry. Selecting another branch relights just that beam. */
-  .map-arrive .light-prism {animation:pt-turn 4.2s ease-in-out}
+  .map-arrive:not(.orbiting) .light-prism {animation:pt-turn 4.2s ease-in-out}
   .map-arrive .light-prism i {animation:pt-facet 3.6s ease-in-out}
   .map-arrive .light-prism i:nth-child(2) {animation-delay:.33s}
   .map-arrive .light-prism i:nth-child(3) {animation-delay:.6s}
-  .map-arrive .beam {animation:pt-ray .68s var(--settle) backwards}
+  .map-arrive:not(.orbiting) .beam {animation:pt-ray .68s var(--settle) backwards}
   .map-arrive .beam-phone {animation-delay:.1s}
   .map-arrive .beam-username {animation-delay:.2s}
   .beam {transition:opacity .22s}
@@ -469,3 +469,35 @@ body.account-ready {isolation:isolate}
   .compare-stats {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
   .plan-item .finding-next-steps {padding:10px}
 }
+
+
+/* Beam and label share a centre and move as a pair. The static map above
+   remains available for reduced motion, old browsers and very small spaces. */
+.footprint-stage {container-type:inline-size}
+.orbiting .footprint-node {inset:50% auto auto 50%}
+.orbiting .beam {
+  inset:calc(50% - 1px) auto auto 50%;width:100px;height:2px;clip-path:none;
+  transform-origin:0 50%;pointer-events:none;opacity:.5;
+  background:linear-gradient(90deg,#83e7ff,#5198ea 60%,#68d9c6);
+}
+.orbiting .beam.is-active {
+  opacity:1;box-shadow:0 0 9px #67d6ff80;
+  background:linear-gradient(90deg,#9bd4ff,#80f8eb);
+}
+.orbiting .beam.is-active::after {--travel:56%}
+.orbiting .light-prism {pointer-events:none}
+.orbiting .light-prism::before {
+  content:"";position:absolute;inset:-20%;border-radius:50%;z-index:-1;
+  background:radial-gradient(closest-side,#64c4ff55,transparent);
+}
+@container (max-width:455px) {
+  .footprint-stage .light-prism {width:50px;height:48px}
+  .footprint-stage .node-icon {display:none}
+  .footprint-stage .footprint-node {font-size:12px;padding:5px 8px;gap:5px}
+}
+@container (max-width:310px) {
+  .footprint-stage .light-prism {width:41px;height:40px}
+  .footprint-stage .footprint-node {font-size:11px;padding:5px;gap:4px}
+}
+.account-ready:has(.motion-toggle input:checked) .footprint-stage :is(.light-prism,.light-prism i,.beam,.footprint-node),
+.account-ready:has(.motion-toggle input:checked) .footprint-stage .beam::after {animation-play-state:paused}

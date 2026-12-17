@@ -70,11 +70,135 @@ function animateRing(ring, from, to, motion) {
   return finish;
 }
 
+// The three labels remain upright. Vary their phase and radius independently
+// within a shared orbit so even the longest labels have room to pass.
+function footprintFrame(size, t, liftTime) {
+  const {width, height, nodeWidth, nodeHeight, prismWidth, prismHeight} = size;
+  const rx = width/2 - nodeWidth/2 - 10;
+  const ry = height/2 - nodeHeight/2 - 10;
+  const lift = 8*Math.sin(liftTime*1.52) + 2*Math.sin(liftTime*2.7);
+  const tilt = 4*Math.sin(liftTime*1.12);
+  const minX = (nodeWidth + prismWidth)/2 + 7;
+  const minY = (nodeHeight + prismHeight)/2 + 17;
+  if (rx < minX || ry < minY) return null;
+  const phase = t*.215 + .32*Math.sin(.63*t) + .11*Math.sin(1.38*t);
+  const points = [0,1,2].map(i=>{
+    const seed = i*2*Math.PI/3;
+    const a = phase + seed + .205*Math.sin(.81*t+seed) + .105*Math.sin(1.32*t+4*i);
+    const u = Math.cos(a), v = Math.sin(a);
+    const wave = .5 + .31*Math.sin(.93*t+3*i) + .19*Math.sin(1.73*t+seed);
+    const xRadius = rx - Math.min(rx*.26, rx-minX)*wave;
+    const yRadius = ry - Math.min(ry*.18, ry-minY)*(1-wave);
+    // Round the corners less on narrow stages to clear the centre prism.
+    const curve = width < 410 ? .42 : .18;
+    let x = xRadius*u*(1+curve*v*v);
+    let y = yRadius*v*(1+curve*u*u);
+    // Keep the entire label outside the prism's swept rectangle even while
+    // the pointer holds the labels still and the prism continues to float.
+    const clearance = Math.max(Math.abs(x)/minX, Math.abs(y)/minY);
+    if (clearance < 1) {
+      x /= clearance;
+      y /= clearance;
+    }
+    return {x,y,length:Math.hypot(x,y-lift),angle:Math.atan2(y-lift,x)};
+  });
+  return {lift,tilt,points};
+}
+
+function followFootprint(stage, motion, clock) {
+  const prism = stage.querySelector('.light-prism');
+  const pause = document.querySelector('.motion-toggle input');
+  const links = ['username','phone','email'].map((kind,i)=>({
+    node:stage.querySelector('.node-'+kind), beam:stage.querySelector('.beam-'+kind), i
+  })).filter(link=>link.node && link.beam);
+  if (!prism || !pause || !links.length) return;
+  let size, frame, last, visible = false, disposed = false;
+  const events = new AbortController();
+  const listen = (element, type, fn) => element.addEventListener(type,fn,{signal:events.signal});
+  let hovering = false, touching = false, keyboard = false;
+  for (const {node} of links) {
+    listen(node,'pointerenter',e=>{ if (e.pointerType === 'mouse') hovering=true; });
+    listen(node,'pointerleave',()=>{ hovering=false; });
+    listen(node,'pointerdown',()=>{ touching=true; });
+    listen(node,'focus',()=>{ keyboard=node.matches(':focus-visible'); });
+    listen(node,'blur',()=>{ keyboard=false; });
+  }
+  listen(window,'pointerup',()=>{ touching=false; });
+  listen(window,'pointercancel',()=>{ touching=false; });
+  listen(window,'blur',()=>{ hovering=touching=false; });
+
+  function clear() {
+    stage.classList.remove('orbiting');
+    prism.style.removeProperty('transform');
+    for (const {node,beam} of links) {
+      node.style.removeProperty('transform');
+      beam.style.removeProperty('transform');
+    }
+  }
+  function paint() {
+    const pose = footprintFrame(size,clock.orbit,clock.lift);
+    if (!pose) { clear(); return false; }
+    const {lift,tilt,points} = pose;
+    stage.classList.add('orbiting');
+    prism.style.transform = 'translate(-50%,-50%) translateY('+lift+'px) perspective(250px) rotateY('+tilt*4+'deg) rotateZ('+tilt+'deg)';
+    for (const {node,beam,i} of links) {
+      const {x,y,length,angle} = points[i];
+      node.style.transform = 'translate(-50%,-50%) translate('+x+'px,'+y+'px)';
+      beam.style.transform = 'translateY('+lift+'px) rotate('+angle+'rad) scaleX('+length/100+')';
+    }
+    return true;
+  }
+  function tick(now) {
+    if (disposed || !stage.isConnected) return;
+    const dt = last == null ? 0 : Math.min(.05,(now-last)/1000);
+    last = now;
+    if (!hovering && !touching && !keyboard) clock.orbit += dt;
+    clock.lift += dt;
+    if (paint()) frame = requestAnimationFrame(tick);
+  }
+  function sync() {
+    cancelAnimationFrame(frame);
+    last = null;
+    if (disposed || !motion.matches) return clear();
+    if (!visible || document.hidden || !size) return;
+    if (paint() && !pause.checked) frame = requestAnimationFrame(tick);
+  }
+  function measure() {
+    size = {
+      width:stage.clientWidth,height:stage.clientHeight,
+      nodeWidth:Math.max(...links.map(({node})=>node.offsetWidth)),
+      nodeHeight:Math.max(...links.map(({node})=>node.offsetHeight)),
+      prismWidth:prism.offsetWidth,prismHeight:prism.offsetHeight
+    };
+    sync();
+  }
+  const resize = new ResizeObserver(measure);
+  for (const el of [stage,prism,...links.map(link=>link.node)]) resize.observe(el);
+  const view = new IntersectionObserver(([entry])=>{
+    visible = entry.isIntersecting;
+    sync();
+  });
+  view.observe(stage);
+  listen(document,'visibilitychange',sync);
+  listen(pause,'change',sync);
+  listen(motion,'change',sync);
+  return ()=>{
+    disposed = true;
+    events.abort();
+    view.disconnect();
+    resize.disconnect();
+    cancelAnimationFrame(frame);
+  };
+}
+
 // Wait for the overview to be visible, especially after closing a finding on mobile.
 function createHomeMotion() {
   const motion = window.matchMedia('(prefers-reduced-motion: no-preference)');
+  let orbitClock = {orbit:0,lift:0}, stopOrbit;
   let lastJob, lastScore, entered = false, mapped = false, observer, finish;
   function detach() {
+    stopOrbit?.();
+    stopOrbit = null;
     observer?.disconnect();
     observer = null;
     finish?.();
@@ -89,6 +213,7 @@ function createHomeMotion() {
     detach();
     if (lastJob !== jobId) {
       lastJob = jobId;
+      orbitClock = {orbit:0,lift:0};
       lastScore = null;
       mapped = false;
     }
@@ -96,6 +221,9 @@ function createHomeMotion() {
     if (!overview) return;
     const ring = root.querySelector('.pulse-ring');
     const stage = root.querySelector('.footprint-stage');
+    if (stage && window.ResizeObserver && window.IntersectionObserver) {
+      stopOrbit = followFootprint(stage,motion,orbitClock);
+    }
     const score = ring?.dataset.score == null ? null : Number(ring.dataset.score);
     if (!motion.matches) {
       lastScore = score;
