@@ -179,6 +179,53 @@
     closeDialog('profile-dialog'); openAccountTab(button.dataset.profileSection, true);
     document.getElementById('account-panel-' + button.dataset.profileSection).scrollIntoView({block:'start'});
   };
+  const deletionDialog = $('account-delete-dialog');
+  const deletionForm = $('account-delete-form');
+  const deletionSubmit = $('account-delete-submit');
+  const deletionCancel = $('account-delete-cancel');
+  $('account-delete-open').onclick = () => {
+    closeDialog('profile-dialog');
+    deletionForm.reset();
+    message('account-delete-message', '');
+    openDialog('account-delete-dialog');
+    deletionCancel.focus();
+  };
+  deletionCancel.onclick = () => {
+    deletionForm.reset();
+    closeDialog('account-delete-dialog');
+    view('settings');
+    openDialog('profile-dialog');
+    $('account-delete-open').focus();
+  };
+  deletionDialog.addEventListener('cancel', event => {
+    if (deletionSubmit.disabled) event.preventDefault();
+    else deletionForm.reset();
+  });
+  deletionForm.onsubmit = async event => {
+    event.preventDefault();
+    if (deletionSubmit.disabled || !$('account-delete-confirm').checked) return;
+    deletionSubmit.disabled = deletionCancel.disabled = true;
+    message('account-delete-message', '');
+    try {
+      const result = await api('me', {
+        method: 'DELETE',
+        body: JSON.stringify({password: $('account-delete-password').value, confirmed: true})
+      });
+      pendingDraft = draftInForm = null;
+      draftOffered = false;
+      $('auth-form').reset();
+      $('email').readOnly = false;
+      $('account-email').textContent = '';
+      signedOut(result.message);
+    } catch (error) {
+      if (error.status === 401) signedOut('Сессия завершилась. Войдите снова.');
+      else message('account-delete-message', error.message, true);
+    } finally {
+      $('account-delete-password').value = '';
+      deletionSubmit.disabled = deletionCancel.disabled = false;
+    }
+  };
+
   function signedIn(address) {
     epoch++; pending = null; loaded = false; email = address;
     saved = {display_name:'',avatar_theme:'sky',avatar_url:null};
@@ -187,6 +234,8 @@
   document.addEventListener('account-ready', event => signedIn(event.detail.email));
   document.addEventListener('account-signed-out', () => {
     epoch++; closeMenu(); closeDialog('profile-dialog'); shell.hidden = true;
+    if (deletionDialog.hasAttribute('open')) closeDialog('account-delete-dialog');
+    deletionForm.reset(); message('account-delete-message', '');
     email = ''; saved = {display_name:'',avatar_theme:'sky',avatar_url:null}; pending = null; loaded = false; busy = false; photoBusy = false;
     renderHeader(); populate(); $('profile-photo-file').value = ''; $('profile-manual-access').textContent = ''; message('profile-message',''); message('profile-photo-message',''); setControls();
   });

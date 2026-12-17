@@ -75,7 +75,8 @@ def test_account_submission_passes_aliases_and_deduplicates_order(settings,monke
     monkeypatch.setattr(acquisition,'enabled',lambda:False)
     monkeypatch.setattr(account_routes,'identify',lambda request,mutation=False:({'email':'fixture@example.com','id':'fixture','email_key':'fixture'},'token'))
     monkeypatch.setattr(server.email_sender,'validate_settings',lambda:None)
-    monkeypatch.setattr(server.job_store,'record',lambda *args:None)
+    record = MagicMock()
+    monkeypatch.setattr(server.job_store, 'record', record)
     thread=MagicMock();monkeypatch.setattr(server.threading,'Thread',thread)
     c=TestClient(server.app,base_url='https://privetek.test',headers={'Origin':'https://privetek.test'})
     try:
@@ -85,6 +86,7 @@ def test_account_submission_passes_aliases_and_deduplicates_order(settings,monke
         thread.assert_not_called()
         first=c.post('/api/account/jobs',json={'phone':'+1 (202) 555-0123','username':'One','additional_usernames':['Two','@One'],'consent':True})
         assert first.status_code==202
+        assert record.call_args.kwargs == {'owner_user_id': 'fixture'}
         assert thread.call_args.kwargs['args'][0].Phone=='+12025550123'
         assert thread.call_args.kwargs['args'][0].AdditionalUsernames==['Two','One']
         duplicate=c.post('/api/account/jobs',json={'phone':'+12025550123','username':'Two','additional_usernames':['One'],'consent':True})

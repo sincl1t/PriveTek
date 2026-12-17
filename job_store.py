@@ -52,10 +52,20 @@ def initialize():
                                (migration.name,), prepare=False)
 
 
-def record(job_id, status, owner_email=None):
+class AccountGone(RuntimeError):
+    pass
+
+
+def record(job_id, status, owner_email=None, *, owner_user_id=None):
     if not enabled():
         return
     with connect() as connection:
+        if owner_user_id is not None:
+            from account_crypto import email_key
+            owner = connection.execute('SELECT id FROM privetek_users WHERE id=%s AND email_key=%s FOR KEY SHARE',
+                                       (owner_user_id, email_key(owner_email))).fetchone()
+            if not owner:
+                raise AccountGone()
         connection.execute('''INSERT INTO privetek_jobs (id, status) VALUES (%s, %s)
             ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status,
             updated_at = CURRENT_TIMESTAMP''', (job_id, status))

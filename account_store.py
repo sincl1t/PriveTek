@@ -170,6 +170,51 @@ def delete_report(owner_key, job_id):
             WHERE r.job_id = o.job_id AND r.job_id = %s AND o.email_key = %s''', (job_id, owner_key))
 
 
+class AccountDeletionBusy(RuntimeError):
+    pass
+
+
+def delete_account(user_id, owner_key, token_hash, password):
+    """Remove account-owned records atomically after checking the current session and password."""
+    with job_store.connect() as db:
+        db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', (owner_key,))
+        # Password recovery locks the challenge before the user. Use the same order.
+        db.execute('SELECT id FROM privetek_account_codes WHERE email_key=%s FOR UPDATE', (owner_key,)).fetchall()
+        user = db.execute('''SELECT u.password_hash FROM privetek_users u
+            WHERE u.id=%s AND u.email_key=%s AND EXISTS (
+                SELECT 1 FROM privetek_sessions s WHERE s.user_id=u.id AND s.token_hash=%s
+                AND s.expires_at>CURRENT_TIMESTAMP) FOR UPDATE''',
+            (user_id, owner_key, token_hash)).fetchone()
+        if not user or not password_matches(user['password_hash'], password):
+            return False
+        active_job = db.execute('''SELECT 1 FROM privetek_jobs j
+            JOIN privetek_job_owners o ON o.job_id=j.id
+            WHERE o.email_key=%s AND j.status IN ('accepted','searching','generating_report','sending')
+            LIMIT 1''', (owner_key,)).fetchone()
+        profile_search = db.execute('''SELECT lease_until>CURRENT_TIMESTAMP AS busy
+            FROM privetek_profile_search WHERE user_id=%s FOR UPDATE''', (user_id,)).fetchone()
+        monitor = db.execute('''SELECT lease_until>CURRENT_TIMESTAMP AS busy
+            FROM privetek_monitors WHERE user_id=%s FOR UPDATE''', (user_id,)).fetchone()
+        sending = db.execute('''SELECT 1 FROM privetek_monitor_runs
+            WHERE user_id=%s AND mail_state='sending'
+            AND mail_started_at>CURRENT_TIMESTAMP-INTERVAL '15 minutes' LIMIT 1''', (user_id,)).fetchone()
+        if active_job or (profile_search and profile_search['busy']) or (monitor and monitor['busy']) or sending:
+            raise AccountDeletionBusy()
+
+        db.execute('''DELETE FROM privetek_phone_codes c USING privetek_account_phones p
+            WHERE p.user_id=%s AND c.phone_key=p.phone_key''', (user_id,))
+        db.execute('''DELETE FROM privetek_analytics_events e USING privetek_job_owners o
+            WHERE e.job_id=o.job_id AND o.email_key=%s''', (owner_key,))
+        db.execute('''DELETE FROM privetek_job_events e USING privetek_job_owners o
+            WHERE e.job_id=o.job_id AND o.email_key=%s''', (owner_key,))
+        db.execute('''DELETE FROM privetek_jobs j USING privetek_job_owners o
+            WHERE j.id=o.job_id AND o.email_key=%s''', (owner_key,))
+        db.execute('DELETE FROM privetek_account_codes WHERE email_key=%s', (owner_key,))
+        # Foreign keys cascade to sessions, profile/avatar, MFA, subscriptions and monitoring.
+        db.execute('DELETE FROM privetek_users WHERE id=%s', (user_id,))
+    return True
+
+
 def cleanup():
     """Run daily and on account requests; bounded data lifetimes, not only hidden UI."""
     with job_store.connect() as db:
@@ -177,6 +222,7 @@ def cleanup():
         db.execute('UPDATE privetek_profile_search SET ciphertext=NULL,result_until=NULL WHERE result_until <= now()')
         db.execute('DELETE FROM privetek_sessions WHERE expires_at <= CURRENT_TIMESTAMP')
         db.execute('DELETE FROM privetek_account_codes WHERE expires_at <= CURRENT_TIMESTAMP')
+        db.execute('DELETE FROM privetek_phone_codes WHERE expires_at <= CURRENT_TIMESTAMP')
         db.execute('DELETE FROM privetek_mfa_setup WHERE expires_at <= CURRENT_TIMESTAMP')
         db.execute('DELETE FROM privetek_mfa_challenges WHERE expires_at <= CURRENT_TIMESTAMP')
         db.execute("DELETE FROM privetek_account_limits WHERE window_start < CURRENT_TIMESTAMP - INTERVAL '2 hours'")
