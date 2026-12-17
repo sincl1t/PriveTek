@@ -106,3 +106,39 @@ test('no rating stays blank; reduced motion is immediate even if switched mid-an
   assert.equal(view.stage.classList.size,0);
   assert.equal(reduced.frames.size,0);
 });
+
+test('orbit keeps all links attached and labels apart across changing speeds and widths',()=>{
+  const context=createContext({});
+  runInContext(readFileSync(join(__dirname,'../../account_ui/account-home.js'),'utf8'),context);
+  // Measured mobile and desktop labels, plus narrow and three-digit count cases.
+  for(const [width,height,nodeWidth,prismWidth] of [
+    [286,235,83,41],[286,235,99,41],[356,235,95,50],[420,270,112,50],
+    [456,235,144,75],[671,270,129,75]
+  ]) {
+    const size={width,height,nodeWidth,nodeHeight:46,prismWidth,prismHeight:prismWidth};
+    const quadrants=new Set();
+    for(let n=0;n<3600;n++) {
+      const pose=context.footprintFrame(size,n/20,n/20);
+      assert.ok(pose);
+      const {points,lift}=pose;
+      quadrants.add(Math.sign(points[0].x)+':'+Math.sign(points[0].y));
+      for(const p of points) {
+        assert.ok(Math.abs(p.x)+nodeWidth/2<=width/2-9);
+        assert.ok(Math.abs(p.y)+23<=height/2-9);
+        assert.ok(Math.abs(p.x)>=(nodeWidth+prismWidth)/2+5 ||
+          Math.abs(p.y)>=(46+prismWidth)/2+15);
+        assert.ok(Math.abs(p.length*Math.cos(p.angle)-p.x)<1e-6);
+        assert.ok(Math.abs(lift+p.length*Math.sin(p.angle)-p.y)<1e-6);
+        for(const q of points) if(p!==q) {
+          assert.ok(Math.abs(p.x-q.x)>nodeWidth+3 || Math.abs(p.y-q.y)>49,
+            'labels overlap on '+width+' at '+n/20);
+        }
+      }
+    }
+    assert.ok(quadrants.size>=4);
+    const held=context.footprintFrame(size,5,8), moving=context.footprintFrame(size,5,9);
+    assert.equal(held.points[1].y,moving.points[1].y);
+    assert.notEqual(held.lift,moving.lift);
+  }
+  assert.equal(context.footprintFrame({width:200,height:200,nodeWidth:145,nodeHeight:46,prismWidth:75,prismHeight:72},0,0),null);
+});
