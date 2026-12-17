@@ -21,6 +21,11 @@ test('actual processing states do not claim that an email arrived',()=>{
     const block=progress({status,report_available:false});
     assert.doesNotMatch(block.textContent,/Письмо доставлено|Письмо получено|\d+%/);
     assert.equal(block.children[1].children.length,4);
+    const scan=block.children[0].children.find(node=>node.className==='search-scan');
+    if(['accepted','searching','generating_report','sending'].includes(status)){
+      assert.equal(scan.attrs['data-phase'],status);
+      assert.equal(scan.attrs['aria-hidden'],'true');
+    } else assert.equal(scan,undefined);
     if(status==='provider_accepted')assert.match(block.textContent,/не подтверждает получение/);
     if(status==='failed')assert.match(block.textContent,/Не удалось завершить/);
     if(status==='unknown'){assert.match(block.textContent,/Нет данных/);assert.doesNotMatch(block.textContent,/Ещё не отправлено/);}

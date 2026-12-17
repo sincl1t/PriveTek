@@ -98,7 +98,7 @@ test('progress follows actual stages and stored result does not stop mail-status
   assert.equal(count(state.$('report-chat-log').textContent,'Разбор проверки готов'),1,'Polling must not append duplicate summaries');
   state.setJob({status:'provider_accepted',report_available:true});await state.next();
   assert.equal(state.pending(),0);
-  assert.deepEqual(state.progressStates.map(row=>row.status),['accepted','accepted','searching','generating_report','sending','sending','provider_accepted']);
+  assert.deepEqual(state.progressStates.map(row=>row.status),['accepted','searching','generating_report','sending','provider_accepted'],'Repeated statuses must not restart the animation');
   assert.equal(count(state.$('report-chat-log').textContent,'Ход проверки'),1,'One persistent stage bubble');
   assert.equal(count(state.$('report-chat-log').textContent,'Разбор проверки готов'),1);
   assert.doesNotMatch(state.$('report-chat-log').textContent,/письмо доставлено/i);
@@ -166,4 +166,18 @@ test('a stalled status read is aborted and remains a bounded read-only retry', a
   assert.match(state.$('report-chat-log').textContent,/Пока не удалось обновить статус/);
   assert.equal(state.pending(),1);
   assert.equal(state.calls.filter(call=>call==='jobs').length,1);
+});
+
+test('search pauses on lost status and resumes without replacing an unchanged stage', async()=>{
+  const state=await runScenario({status:'searching'});
+  const body=state.$('report-chat-log').children.at(-1).children[2];
+  const initial=body.children[0];
+  state.setJob(apiError(503));await state.next();
+  assert.equal(body.dataset.paused,'true');
+  state.setJob({status:'searching'});await state.next();
+  assert.equal(body.dataset.paused,'false');
+  assert.equal(body.children[0],initial);
+  state.setJob(apiError(404));await state.next();
+  assert.equal(body.dataset.paused,'true');
+  assert.equal(state.pending(),0);
 });

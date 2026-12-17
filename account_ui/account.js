@@ -314,6 +314,7 @@ function showProfileResults(results, bubble, previous = false) {
       : 'Не удалось завершить проверки.';
   }
   const reply = profileBubble(heading, 'bot', bubble);
+  if (!previous) reply.className += ' search-answer';
   reply.append(textEl('p', 'small', `Найдено: ${counts.found} · Проверено без находок: ${counts.not_found} · Недоступно: ${counts.unavailable} · Пропущено: ${counts.skipped}`));
   if (counts.found) reply.append(found);
   if (results.length > counts.found) {
@@ -358,6 +359,9 @@ $('profile-search-form').onsubmit = async event => {
   button.disabled = true;
   profileBubble(username, 'user');
   const reply = profileBubble('Проверяю публичные профили…');
+  reply.append(buildSearchScan('searching'));
+  const log = $('profile-search-log');
+  log.scrollTop = log.scrollHeight;
   try {
     const state = await api('profile-search', {method: 'POST', body: JSON.stringify({
       username, consent: $('profile-search-consent').checked

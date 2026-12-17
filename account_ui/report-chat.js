@@ -7,6 +7,7 @@
   const send = $('report-chat-send');
   let step = 'start', phone = '', usernames = [], jobId = '', snapshot = null;
   let revision = 0, timer = null, attempts = 0, pollInFlight = null, pollController = null;
+  let progressKey = null;
   let progressBody = null, progressNotice = null, summaryVersion = null, summaryRendered = false;
   const terminalStatuses = new Set(['provider_accepted', 'failed', 'delivery_unknown']);
 
@@ -46,6 +47,7 @@
     if (pollController) pollController.abort();
     pollController = null;
     phone = ''; usernames = []; jobId = ''; snapshot = null; attempts = 0;
+    progressKey = null;
     pollInFlight = null; progressBody = null; progressNotice = null;
     summaryVersion = null; summaryRendered = false;
     log.textContent = ''; options.textContent = '';
@@ -122,10 +124,22 @@
   }
 
   function updateProgress(job) {
+    const follow = !progressBody || log.scrollHeight - log.scrollTop - log.clientHeight < 48;
     ensureProgress();
+    progressBody.dataset.paused = 'false';
+    progressNotice.textContent = '';
+    // Keep the scanner and live region intact across identical status polls.
+    const key = JSON.stringify([job.status, job.report_available === true]);
+    if (progressKey === key) return;
+    progressKey = key;
     progressBody.textContent = '';
     progressBody.append(buildReportProgress(job));
-    progressNotice.textContent = '';
+    if (follow && !summaryRendered) log.scrollTop = log.scrollHeight;
+  }
+
+  function pauseProgress() {
+    ensureProgress();
+    progressBody.dataset.paused = 'true';
   }
 
   function refreshResult() {
@@ -137,7 +151,7 @@
   function schedulePoll(ticket) {
     if (ticket !== revision || $('dashboard').hidden) return;
     if (attempts >= 40) {
-      ensureProgress();
+      pauseProgress();
       progressNotice.textContent = 'Обновление статуса приостановлено. Заявка остаётся в истории; новую проверку автоматически не запускаем.';
       options.textContent = '';
       button('Обновить статус', refreshResult);
@@ -176,8 +190,8 @@
       } catch (error) {
         if (ticket !== revision) return;
         if (error.status === 401) { signedOut('Сессия завершилась. Войдите снова.'); return; }
+        pauseProgress();
         if (error.status === 404) { unavailableResult('Заявка не найдена. Откройте историю перед новым запуском.'); return; }
-        ensureProgress();
         progressNotice.textContent = 'Пока не удалось обновить статус. Это не означает, что проверка завершилась ошибкой.';
         schedulePoll(ticket);
         return;
@@ -240,6 +254,7 @@
   function renderSummary() {
     step = 'done';
     const reply = bubble('Разбор проверки готов');
+    reply.className += ' search-answer';
     reply.append(buildReportOverview(snapshot.check_summary));
     for (const item of snapshot.findings) {
       reply.append(textEl('p', '', item.title));
@@ -257,6 +272,7 @@
     pdf.dataset.reportUrl = '/api/account/jobs/' + jobId + '/report';
     pdf.setAttribute('data-report-download', '');
     reply.append(pdf);
+    log.scrollTop = reply.offsetTop - 12;
     options.textContent = '';
     button('Что делать дальше?', advice);
     button('Что не удалось проверить?', details);

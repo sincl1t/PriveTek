@@ -45,6 +45,7 @@ function chat(results, failure) {
       return {ok: !failure, status: failure ? 500 : 200, json: async () => failure || {busy: false, results}};
     },
   });
+  runInContext(readFileSync(join(__dirname, '../../account_ui/report-ui.js'), 'utf8'), context);
   runInContext(source, context, {filename: 'account.js'});
   get('profile-search-name').value = 'octocat';
   get('profile-search-consent').checked = true;
@@ -136,4 +137,16 @@ test('an HTTP error without source results keeps the existing error message', as
   const reply = state.reply();
   assert.match(visibleText(reply), /Сервис временно недоступен/);
   assert.deepEqual(descendants(reply, 'details'), []);
+});
+
+test('search animation exists only during a pending request, including on error', async () => {
+  for (const error of [null, {detail: 'Поиск недоступен'}]) {
+    const state = chat([{site: 'GitHub', status: 'not_found'}], error);
+    const pending = state.submit();
+    const hasScan = () => descendants(state.reply(), 'span').some(el => el.className === 'search-scan');
+    assert.equal(hasScan(), true);
+    await pending;
+    assert.equal(hasScan(), false);
+    assert.deepEqual(state.requests, ['POST']);
+  }
 });
