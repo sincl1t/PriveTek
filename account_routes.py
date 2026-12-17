@@ -311,6 +311,36 @@ async def phone_manage(action: str, request: Request):
         raise HTTPException(503, 'Не удалось выполнить действие с телефоном') from None
 
 
+@router.delete('/api/account/me')
+async def remove_account(request: Request):
+    ready()
+    origin(request)
+    data = await body(request)
+
+    def execute():
+        user, token = identify(request, mutation=True)
+        if data.get('confirmed') is not True:
+            raise HTTPException(422, 'Подтвердите удаление аккаунта и его данных')
+        quota(request, user['email'], 'account-delete')
+        if not store.delete_account(user['id'], user['email_key'],
+                                    crypto.digest('session', token), data.get('password')):
+            raise HTTPException(400, 'Проверьте пароль и повторите попытку')
+        from guest_order import clear
+        response = result(dict(message='Аккаунт и связанные данные в личном кабинете удалены.'))
+        response.delete_cookie(COOKIE, secure=True, httponly=True, samesite='strict', path='/')
+        clear(response)
+        return response
+
+    try:
+        return await run_in_threadpool(execute)
+    except store.AccountDeletionBusy:
+        raise HTTPException(409, 'Дождитесь окончания проверки или отправки письма и повторите удаление.') from None
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, 'Не удалось удалить аккаунт. Попробуйте позже.') from None
+
+
 @router.get('/api/account/me')
 def me(request: Request):
     ready()

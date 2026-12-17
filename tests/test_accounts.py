@@ -318,3 +318,92 @@ def test_db_concurrent_code_redemption_only_one_succeeds(db):
     assert outcomes.count(True)==1
     assert outcomes.count(False)==3
     login(c)
+
+
+def test_db_delete_account_removes_data_and_revokes_all_sessions(db, tmp_path):
+    owner = client()
+    other = client()
+    second_session = client()
+    register(owner, db)
+    register(other, db, 'other@example.com')
+    csrf = login(owner)
+    login(second_session)
+    login(other, 'other@example.com')
+    headers = {'X-CSRF-Token': csrf}
+    payload = {'password': PASSWORD, 'confirmed': True}
+    endpoint = '/api/account/me'
+    owner_key = crypto.email_key('owner@example.com')
+    owner_job, other_job = 'd' * 32, 'e' * 32
+    pdf = tmp_path / 'deletion-test.pdf'
+    pdf.write_bytes(b'%PDF-test')
+    for job, address in [(owner_job, 'owner@example.com'), (other_job, 'other@example.com')]:
+        job_store.record(job, 'provider_accepted', address)
+        store.save_report(job, pdf, {'synthetic': True})
+    assert owner.get(f'/api/account/jobs/{owner_job}/report').status_code == 200
+    reset = owner.post('/api/account/auth/forgot-password', json={'email': 'owner@example.com'})
+    assert reset.status_code == 200
+    reset_id, reset_code = reset.json()['challenge_id'], db[-1][1]
+    ciphertext = crypto.report_cipher().encrypt(b'synthetic')
+    phone_key = crypto.digest('test-phone', '+12025550123')
+    with job_store.connect() as conn:
+        user_id = conn.execute('SELECT id FROM privetek_users WHERE email_key=%s', (owner_key,)).fetchone()['id']
+        for table in ('privetek_account_profiles', 'privetek_subscription_lists', 'privetek_profile_search'):
+            conn.execute(f'INSERT INTO {table}(user_id,ciphertext) VALUES (%s,%s)', (user_id,ciphertext))
+        conn.execute("INSERT INTO privetek_monitors(user_id,state,config) VALUES (%s,'paused',%s)", (user_id,ciphertext))
+        conn.execute("INSERT INTO privetek_monitor_runs(id,user_id,version,state,changes) VALUES ('fake',%s,1,'finished',%s)",
+                     (user_id,ciphertext))
+        conn.execute('INSERT INTO privetek_account_phones(user_id,phone_key,ciphertext) VALUES (%s,%s,%s)', (user_id,phone_key,ciphertext))
+        conn.execute("""INSERT INTO privetek_phone_codes(id,purpose,phone_key,ciphertext,code_hash,expires_at)
+            VALUES ('phone-test','login',%s,%s,'fake',now()+interval '5 minutes')""", (phone_key,ciphertext))
+        conn.execute("INSERT INTO privetek_mfa_recovery(user_id,code_hash) VALUES (%s,'fake')", (user_id,))
+        conn.execute("""INSERT INTO privetek_analytics_events(dedup_key,kind,job_id)
+            VALUES ('legacy-test','report_ready',%s)""", (owner_job,))
+
+    request = owner.request
+    assert request('DELETE', endpoint, json=payload).status_code == 403
+    assert request('DELETE', endpoint, json={'password': PASSWORD}, headers=headers).status_code == 422
+    assert request('DELETE', endpoint, json={**payload, 'password': 'wrong'}, headers=headers).status_code == 400
+    assert owner.get(f'/api/account/jobs/{owner_job}/report').status_code == 200
+
+    response = request('DELETE', endpoint, json=payload, headers=headers)
+    assert response.status_code == 200, response.text
+    assert 'Max-Age=0' in response.headers['set-cookie']
+    assert owner.get(endpoint).status_code == 401
+    assert second_session.get(endpoint).status_code == 401
+    assert other.get(f'/api/account/jobs/{other_job}/report').status_code == 200
+    assert owner.post('/api/account/auth/login', json={'email': 'owner@example.com','password': PASSWORD}).status_code == 401
+    assert owner.post('/api/account/auth/reset-password', json={
+        'challenge_id': reset_id, 'code': reset_code, 'password': PASSWORD
+    }).status_code == 400
+
+    with job_store.connect() as conn:
+        assert conn.execute('SELECT 1 FROM privetek_users WHERE id=%s', (user_id,)).fetchone() is None
+        for table in ('privetek_account_profiles', 'privetek_subscription_lists', 'privetek_profile_search',
+                      'privetek_sessions', 'privetek_monitors', 'privetek_monitor_runs',
+                      'privetek_account_phones', 'privetek_mfa_recovery', 'privetek_analytics_events'):
+            assert conn.execute(f'SELECT 1 FROM {table} WHERE user_id=%s', (user_id,)).fetchone() is None, table
+        for table in ('privetek_job_events', 'privetek_job_owners', 'privetek_account_reports', 'privetek_analytics_events'):
+            assert conn.execute(f'SELECT 1 FROM {table} WHERE job_id=%s', (owner_job,)).fetchone() is None, table
+        assert conn.execute('SELECT 1 FROM privetek_jobs WHERE id=%s', (owner_job,)).fetchone() is None
+        assert conn.execute('SELECT 1 FROM privetek_phone_codes WHERE phone_key=%s', (phone_key,)).fetchone() is None
+        assert conn.execute('SELECT 1 FROM privetek_account_codes WHERE email_key=%s', (owner_key,)).fetchone() is None
+
+    register(owner, db)
+    login(owner)
+    assert owner.get('/api/account/jobs').json()['items'] == []
+    with pytest.raises(job_store.AccountGone):
+        job_store.record('f' * 32, 'accepted', 'owner@example.com', owner_user_id=user_id)
+
+
+def test_db_delete_account_waits_for_active_report(db):
+    c = client()
+    register(c, db)
+    csrf = login(c)
+    job = 'a' * 32
+    job_store.record(job, 'sending', 'owner@example.com')
+    request = {'json': {'password': PASSWORD, 'confirmed': True}, 'headers': {'X-CSRF-Token': csrf}}
+    assert c.request('DELETE', '/api/account/me', **request).status_code == 409
+    assert c.get('/api/account/me').status_code == 200
+    job_store.record(job, 'provider_accepted')
+    assert c.request('DELETE', '/api/account/me', **request).status_code == 200
+    assert job_store.get(job) is None

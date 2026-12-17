@@ -211,13 +211,16 @@ async def receive(request: Request):
     return await start_submission(submission)
 
 
-async def start_submission(submission):
+async def start_submission(submission, *, owner_user_id=None):
     try:
         email_sender.validate_settings()
     except (ValueError, TypeError):
         raise HTTPException(503, 'Отправка почты ещё не настроена')
     try:
-        job_id, duplicate = guard.reserve(str(submission.Email), submission.Phone, '\0'.join(sorted(normalize_usernames(submission.Username, submission.AdditionalUsernames))))
+        usernames = '\0'.join(sorted(normalize_usernames(submission.Username, submission.AdditionalUsernames)))
+        if owner_user_id:
+            usernames += '\0' + owner_user_id
+        job_id, duplicate = guard.reserve(str(submission.Email), submission.Phone, usernames)
     except Limited as limit:
         raise HTTPException(429, 'Лимит заявок. Повторите позже',
                             headers={'Retry-After': str(limit.retry_after)})
@@ -229,12 +232,16 @@ async def start_submission(submission):
     accepted = False
     try:
         if account_crypto.enabled():
-            await run_in_threadpool(job_store.record, job_id, 'accepted', str(submission.Email))
+            await run_in_threadpool(job_store.record, job_id, 'accepted', str(submission.Email), owner_user_id=owner_user_id)
         else:
             await run_in_threadpool(job_store.record, job_id, 'accepted')
         accepted = True
         threading.Thread(target=background_task,
                          args=(submission, job_id), daemon=False).start()
+    except job_store.AccountGone:
+        guard.cancel(job_id)
+        slots.release()
+        raise HTTPException(401, 'Сессия завершилась. Войдите снова') from None
     except Exception as error:
         if accepted:
             try:
@@ -334,7 +341,7 @@ async def account_submit(request: Request):
         raise HTTPException(422, 'Проверьте телефон с кодом страны и username без ссылок: до 64 латинских букв, цифр, точек, дефисов и подчёркиваний. Дополнительных username — не более двух.') from None
     if not submission.Phone:
         raise HTTPException(422, 'Укажите номер телефона с кодом страны')
-    response = await start_submission(submission)
+    response = await start_submission(submission, owner_user_id=user['id'])
     if response.headers.get('X-Duplicate') != 'true':
         await run_in_threadpool(acquisition.safe, acquisition.associate_job, request, response.headers['X-Request-ID'])
     output=result(dict(job_id=response.headers['X-Request-ID'], duplicate=response.headers.get('X-Duplicate') == 'true'), 202)

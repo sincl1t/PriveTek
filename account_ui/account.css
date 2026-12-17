@@ -669,3 +669,10 @@ body.account-ready {
 .report-download-dismiss:focus-visible { outline:2px solid #b7e0ff; outline-offset:2px; }
 
 .action-checklist{list-style:none;padding:0}.identity-item .action-check{display:flex;font-weight:400;align-items:flex-start;gap:12px;cursor:pointer;padding:10px 0}.action-check input{width:22px;min-width:22px;height:22px;margin:3px 0;accent-color:#72bdff}.action-check:has(input:checked) span{text-decoration:line-through;opacity:.75}.action-progress{font-weight:600}
+
+#account-delete-dialog { max-height:calc(100vh - 32px); overflow-y:auto; }
+#account-delete-open strong { color:#ffb8bf; }
+.account-delete-actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:20px; }
+.account-delete-actions .button { flex:1 1 155px; }
+#account-delete-submit { color:#fff; background:#a33043; border-color:#c7596a; }
+#account-delete-submit:hover:not(:disabled) { background:#bc4054; }
