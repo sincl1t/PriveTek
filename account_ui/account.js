@@ -54,14 +54,49 @@ const statusLabels = {accepted:'В очереди', searching:'Проверяе�
 const activeStatuses = new Set(['accepted','searching','generating_report','sending']);
 let hasActive = false, generation = 0;
 let homeQuickAvailable = false;
-function renderHome(state, job = null) {
-  const root = $('account-home'); root.textContent = '';
-  root.append(buildAccountHome({state, job, quickAvailable:homeQuickAvailable}, {
+let home = {};
+function renderHome() {
+  const root = $('account-home');
+  const helpOpen = root.querySelector('.pulse-help')?.open;
+  root.replaceChildren(buildAccountHome({...home, quickAvailable:homeQuickAvailable}, {
     choose:mode=>document.dispatchEvent(new CustomEvent('account-select-search-mode',{detail:{mode}})),
     reports:()=>openAccountTab('reports',true),
-    identity:id=>openIdentity(id),
+    security:()=>openAccountTab('security',true),
+    identity:openIdentity,
+    coverage:openCoverage,
+    selectGroup:kind=>{ home.group = kind; },
     retry:()=>loadJobs(true)
   }));
+  if (helpOpen) root.querySelector('.pulse-help').open = true;
+}
+
+async function updateHome(job) {
+  const current = {state:'ready', job, mfa:home.mfa, group:home.job?.id === job?.id ? home.group : null};
+  const changed = home.job?.id !== job?.id;
+  home = current;
+  if (!job?.identity_available) {
+    renderHome();
+    return;
+  }
+  if (changed) renderHome();
+  try {
+    // The overview only needs saved findings. Skip live catalogue lookups.
+    const snapshot = await api('jobs/'+job.id+'/identity?catalogue=false');
+    if (home !== current || current.snapshot?.revision > snapshot.revision) return;
+    current.snapshot = snapshot;
+  } catch (error) {
+    if (home !== current || current.snapshot) return;
+    if (error.status === 401) return signedOut('Сессия завершилась. Войдите снова.');
+    current.snapshotError = true;
+  }
+  renderHome();
+}
+
+function updateHomeFinding(jobId, snapshot) {
+  if (home.job?.id !== jobId || home.snapshot?.revision >= snapshot.revision) return;
+  home.snapshot = snapshot;
+  home.snapshotError = false;
+  renderHome();
 }
 
 function message(id, text, error = false) { const el = $(id); el.textContent = text; el.classList.toggle('error',error); el.hidden = !text; }
@@ -117,7 +152,7 @@ $('auth-form').onsubmit = async event => {
   } catch (error) { message('auth-message',error.message,true); }
   finally { authBusy=false; $('auth-submit').disabled=false; }
 };
-function signedOut(notice='') { homeQuickAvailable=false; $('account-home').textContent=''; document.body.classList.remove('account-ready'); clearProfileSearch(); document.dispatchEvent(new Event('account-signed-out')); $('counterparty-form').reset(); $('link-check-form').reset(); $('link-check-result').textContent=''; closeCoverage(); resetExtraUsernames(); trackEvent('form_open'); clearMonitor(); closeIdentity(); clearMfaSecrets(); generation++; loading=false; challenge=''; csrf=''; userEmail=''; $('check-form').reset(); $('check-email').value=''; $('dashboard').hidden=true; $('auth-view').hidden=false; $('logout').hidden=true; $('jobs-list').textContent = ''; closeDialog('check-dialog'); switchMode(location.pathname==='/account/register'?'register':'login',notice); updateDraftNotice(); }
+function signedOut(notice='') { homeQuickAvailable=false; home={}; $('account-home').textContent=''; document.body.classList.remove('account-ready'); clearProfileSearch(); document.dispatchEvent(new Event('account-signed-out')); $('counterparty-form').reset(); $('link-check-form').reset(); $('link-check-result').textContent=''; closeCoverage(); resetExtraUsernames(); trackEvent('form_open'); clearMonitor(); closeIdentity(); clearMfaSecrets(); generation++; loading=false; challenge=''; csrf=''; userEmail=''; $('check-form').reset(); $('check-email').value=''; $('dashboard').hidden=true; $('auth-view').hidden=false; $('logout').hidden=true; $('jobs-list').textContent = ''; closeDialog('check-dialog'); switchMode(location.pathname==='/account/register'?'register':'login',notice); updateDraftNotice(); }
 
 function assessLink(value) {
   const address = value.trim();
@@ -218,7 +253,7 @@ $('counterparty-form').onsubmit = async event => {
 async function openDashboard() {
   const ticket=++generation; let user;
   try { user = await api('me'); } catch(error) { if(ticket!==generation)return; throw error; }
-  if(ticket!==generation)return; loading=false; homeQuickAvailable=user.profile_search_enabled===true; renderHome('loading'); csrf=user.csrf_token; userEmail=user.email;
+  if(ticket!==generation)return; loading=false; homeQuickAvailable=user.profile_search_enabled===true; home={state:'loading'}; renderHome(); csrf=user.csrf_token; userEmail=user.email;
   $('account-email').textContent=userEmail; $('check-email').value=userEmail; $('auth-view').hidden=true; $('dashboard').hidden=false; document.body.classList.add('account-ready'); document.dispatchEvent(new CustomEvent('account-ready', {detail:{email:userEmail,profile_search_enabled:user.profile_search_enabled===true}})); $('logout').hidden=false; offset=0; await Promise.all([loadJobs(true), loadSecurity(), loadMonitor(), loadProfileSearch(user.profile_search_enabled)]); updateDraftNotice();
   if(pendingDraft && userEmail.toLowerCase()===pendingDraft.email.toLowerCase() && !draftOffered) {draftOffered=true; openDraftCheck();}
 }
@@ -361,12 +396,12 @@ async function loadJobs(reset=false) {
   try {
     const nextOffset=reset?0:offset; const data=await api('jobs?offset='+nextOffset);
     if(ticket!==generation)return;
-    if(reset)renderHome('ready',data.items.find(job=>/^[0-9a-f]{32}$/.test(job.id)) || null);
+    if(reset)updateHome(data.items.find(job=>/^[0-9a-f]{32}$/.test(job.id)) || null);
     const expanded=new Map(Array.from($('jobs-list').querySelectorAll('.job')).map(row=>[row.dataset.id,row.querySelector('.job-details')?.open]));
     if(reset){$('jobs-list').textContent = ''; hasActive=false;}
     data.items.forEach(job=>{if(!/^[0-9a-f]{32}$/.test(job.id))return; if(!$('jobs-list').querySelector('[data-id="'+job.id+'"]')){const row=renderJob(job,expanded.get(job.id)); if(row) $('jobs-list').append(row);}});
     offset=nextOffset+data.items.length; $('empty').hidden=offset>0; $('load-more').hidden=!data.has_more;
-  }catch(error){if(ticket===generation){if(reset && error.status!==401)renderHome('error');handleDashboardError(error);}}finally{if(ticket===generation){loading=false; $('refresh').disabled=false; $('load-more').disabled=false;}}
+  }catch(error){if(ticket===generation){if(reset && error.status!==401){home={state:'error',mfa:home.mfa};renderHome();}handleDashboardError(error);}}finally{if(ticket===generation){loading=false; $('refresh').disabled=false; $('load-more').disabled=false;}}
 }
 $('refresh').onclick=()=>loadJobs(true); $('load-more').onclick=()=>loadJobs(false);
 $('logout').onclick=async()=>{ document.dispatchEvent(new Event('profile-menu-close')); $('logout').disabled=true; try{await api('auth/logout',{method:'POST',body:'{}'}); signedOut('Вы вышли из кабинета.');}catch(error){handleDashboardError(error);}finally{$('logout').disabled=false;} };
@@ -394,6 +429,8 @@ async function loadSecurity() {
   const ticket=generation;
   try {
     const data=await api('security'); if(ticket!==generation)return;
+    home.mfa = data.enabled;
+    renderHome();
     $('mfa-status').textContent=data.enabled?'2FA включена':'2FA не подключена';
     $('mfa-status').className='badge'+(data.enabled?'':' pending');
     $('mfa-setup-button').hidden=data.enabled;
@@ -482,19 +519,27 @@ function renderIdentity() {
   }
   if(snapshot.omitted) $('identity-items').append(textEl('p','small','Часть находок не включена из-за ограничения размера. Смотрите исходный PDF.'));
 }
-async function openIdentity(jobId) {
+async function openIdentity(jobId, itemId) {
   closeIdentity(); identityJob=jobId; const ticket=identityGeneration;
   message('identity-message','Загружаем карточку…'); openDialog('identity-dialog');
   try {const snapshot=await api('jobs/'+jobId+'/identity');if(ticket!==identityGeneration)return;
     identitySnapshot=snapshot; $('identity-download').dataset.reportUrl='/api/account/jobs/'+jobId+'/identity/report'; $('identity-download').disabled=false;renderIdentity();message('identity-message','');
+    if (itemId) {
+      const field = $('identity-'+itemId);
+      field?.focus({preventScroll:true});
+      field?.closest('.identity-item')?.scrollIntoView({block:'center'});
+    }
+    updateHomeFinding(jobId, snapshot);
   } catch(error) {if(ticket===identityGeneration){if(error.status===401)signedOut('Сессия завершилась. Войдите снова.');else message('identity-message',error.message,true);}}
 }
 async function saveIdentity(itemId,decision,actionId,completed) {
   if(identityBusy||!identitySnapshot)return;identityBusy=true;const ticket=identityGeneration;
   $('identity-items').querySelectorAll('select,input').forEach(el=>el.disabled=true);message('identity-message','Сохраняем отметку…');
+  const jobId = identityJob;
   const payload={revision:identitySnapshot.revision,item_id:itemId};
   if(actionId){payload.action_id=actionId;payload.completed=completed;}else payload.decision=decision;
   try {const snapshot=await api('jobs/'+identityJob+(actionId?'/actions':'/identity'),{method:'PUT',body:JSON.stringify(payload)});
+    updateHomeFinding(jobId, snapshot);
     if(ticket!==identityGeneration)return;
     const previous = new Map(identitySnapshot.findings.map(item => [item.id, item]));
     for (const item of snapshot.findings) {
@@ -605,7 +650,7 @@ $('coverage-dialog').addEventListener('cancel',event=>{event.preventDefault();cl
 async function openCoverage(jobId) {
   closeCoverage(); const ticket=coverageGeneration; openDialog('coverage-dialog'); $('coverage-dialog').scrollTop=0; message('coverage-message','Загружаем результаты…');
   try {
-    const snapshot=await api('jobs/'+jobId+'/identity'); if(ticket!==coverageGeneration)return;
+    const snapshot=await api('jobs/'+jobId+'/identity?catalogue=false'); if(ticket!==coverageGeneration)return;
     const coverage=snapshot.coverage;
     if(!coverage || !Array.isArray(coverage.entries)) { message('coverage-message','Для этого отчёта детализация доступна только в исходном PDF.'); return; }
     $('coverage-content').append(buildReportOverview(snapshot.check_summary));
