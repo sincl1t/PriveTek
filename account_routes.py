@@ -611,15 +611,18 @@ def identity_view(snapshot):
 
 
 @router.get('/api/account/jobs/{job_id}/identity')
-def identity_read(job_id: str, request: Request):
+def identity_read(job_id: str, request: Request, catalogue: bool = True):
     ready()
     user, _ = identify(request)
     identity_job(job_id)
     snapshot = store.identity_snapshot(user['email_key'], job_id)
     if snapshot is None:
         raise HTTPException(404, 'Карточка недоступна: старая проверка, истёк срок или отчёт удалён')
-    import breach_catalogue
-    return result(breach_catalogue.decorate(identity_view(snapshot)))
+    view = identity_view(snapshot)
+    if catalogue:
+        import breach_catalogue
+        view = breach_catalogue.decorate(view)
+    return result(view)
 
 
 def identity_update(data, request, job_id):

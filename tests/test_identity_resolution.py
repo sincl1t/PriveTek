@@ -197,6 +197,13 @@ def test_db_breach_catalogue_on_authenticated_card(db, tmp_path, monkeypatch):
     monkeypatch.setattr(breach_catalogue.httpx, 'Client',
                         lambda **options: real_client(transport=httpx.MockTransport(send), **options))
     assert other.get(route).status_code == 404 and calls == []
+    offline_route = route + '?catalogue=false'
+    assert other.get(offline_route).status_code == 404
+    offline = c.get(offline_route)
+    assert offline.status_code == 200
+    assert offline.json()['check_summary']['found'] == 2
+    assert 'catalogue' not in offline.json()['findings'][0]
+    assert calls == []
 
     response = c.get(route)
     assert response.status_code == 200

@@ -17,7 +17,7 @@ def lookup(client, name):
             WHERE name_key=%s AND refreshed_at > now()-%s''', (key, TTL)).fetchone()
     if row:
         return dict(status='available', title=row['title'], breach_date=row['breach_date'],
-                    refreshed_at=row['refreshed_at'].isoformat())
+                    refreshed_at=row['refreshed_at'].astimezone(timezone.utc).isoformat())
     fresh = fetch(client, name)
     if fresh is None:
         with job_store.connect() as db:

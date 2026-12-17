@@ -36,6 +36,14 @@ for (const tab of accountTabs) {
 }
 window.addEventListener('hashchange', accountTabFromHash);
 document.addEventListener('account-signed-out', () => openAccountTab('home'));
+document.addEventListener('account-ready', () => {
+  // The tab strip is hidden during sign-out. Position it once it has a layout.
+  const strip = document.querySelector('.account-tabs');
+  const current = strip.querySelector('[aria-selected="true"]');
+  if (current && strip.scrollWidth > strip.clientWidth) {
+    strip.scrollLeft += current.getBoundingClientRect().left - strip.getBoundingClientRect().left - 8;
+  }
+});
 accountTabFromHash();
 
 // Keep assistive navigation aligned with the responsive layout.
