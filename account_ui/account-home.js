@@ -30,13 +30,124 @@ function securityIndex(snapshot, mfa) {
   return result;
 }
 
+// The accessible value is always final. Only the decorative ring counts up.
+function animateRing(ring, from, to, motion) {
+  const number = ring.querySelector('strong');
+  const duration = from == null ? 860 : 520;
+  const start = from ?? 0;
+  let frame, started;
+  function paint(value) {
+    number.textContent = String(Math.round(value));
+    ring.style.setProperty('--score', value + '%');
+  }
+  function finish() {
+    cancelAnimationFrame(frame);
+    paint(to);
+    motion.removeEventListener?.('change', finish);
+  }
+  function tick(time) {
+    if (started == null) started = time;
+    const t = Math.min(1, (time - started) / duration);
+    if (t >= 1 || !motion.matches || !ring.isConnected) return finish();
+    paint(to + (start - to) * (1 - t) ** 3);
+    frame = requestAnimationFrame(tick);
+  }
+  if (from != null && to > from) {
+    const gain = reportUiText('b', 'pulse-gain', '+' + (to - from));
+    // A hidden tab cancels its animations. Don't replay an old gain on return.
+    function clearGain() {
+      gain.remove();
+      ring.classList.remove('pulse-improved');
+    }
+    gain.addEventListener('animationend', clearGain, {once:true});
+    gain.addEventListener('animationcancel', clearGain, {once:true});
+    ring.append(gain);
+    ring.classList.add('pulse-improved');
+  }
+  paint(start);
+  motion.addEventListener?.('change', finish);
+  frame = requestAnimationFrame(tick);
+  return finish;
+}
+
+// Wait for the overview to be visible, especially after closing a finding on mobile.
+function createHomeMotion() {
+  const motion = window.matchMedia('(prefers-reduced-motion: no-preference)');
+  let lastJob, lastScore, entered = false, mapped = false, observer, finish;
+  function detach() {
+    observer?.disconnect();
+    observer = null;
+    finish?.();
+    finish = null;
+  }
+  function reset() {
+    detach();
+    lastJob = lastScore = null;
+    entered = mapped = false;
+  }
+  function present(root, jobId) {
+    detach();
+    if (lastJob !== jobId) {
+      lastJob = jobId;
+      lastScore = null;
+      mapped = false;
+    }
+    const overview = root.querySelector('.home-overview');
+    if (!overview) return;
+    const ring = root.querySelector('.pulse-ring');
+    const stage = root.querySelector('.footprint-stage');
+    const score = ring?.dataset.score == null ? null : Number(ring.dataset.score);
+    if (!motion.matches) {
+      lastScore = score;
+      entered = true;
+      mapped = Boolean(stage);
+      return;
+    }
+    if (!entered) {
+      overview.classList.add('home-arrive');
+      entered = true;
+    }
+    const targets = new Map();
+    if (score == null) lastScore = null;
+    else if (score !== lastScore) targets.set(ring, () => {
+      if (motion.matches && (score !== 0 || lastScore != null)) {
+        finish = animateRing(ring, lastScore, score, motion);
+      }
+      lastScore = score;
+    });
+    if (stage && !mapped) targets.set(stage, () => {
+      if (motion.matches) stage.classList.add('map-arrive');
+      mapped = true;
+    });
+    if (!targets.size) return;
+    if (!window.IntersectionObserver) {
+      targets.forEach(play => play());
+      return;
+    }
+    observer = new IntersectionObserver((entries, current) => {
+      if (current !== observer) return;
+      for (const entry of entries) {
+        if (!entry.isIntersecting || entry.intersectionRatio < .2) continue;
+        current.unobserve(entry.target);
+        targets.get(entry.target)?.();
+        targets.delete(entry.target);
+      }
+    }, {threshold:.2});
+    targets.forEach((play, target) => observer.observe(target));
+  }
+  return {present,reset,detach};
+}
+
 function scoreCard(index, mfa, notice) {
   const text = reportUiText;
   const card = text('section', 'pulse-score', '');
   const ring = text('div', 'pulse-ring', '');
   const score = index?.score;
   ring.setAttribute('aria-hidden','true');
-  if (score != null) ring.style.setProperty('--score', score + '%');
+  if (score != null) {
+    ring.dataset.score = String(score);
+    ring.style.setProperty('--score', score + '%');
+  }
   ring.append(text('strong','',score == null ? '—' : String(score)), text('span','','из 100'));
   const info = text('div','pulse-copy','');
   info.append(text('h2','','Индекс безопасности'));
@@ -127,7 +238,14 @@ function footprintMap(snapshot, actions, selected) {
     stage.append(beam,node);
     groups.push({kind,ids,items,node,beam});
   }
+  let activeKind;
   function show(kind) {
+    if (activeKind === kind) return;
+    if (activeKind) {
+      panel.className = 'footprint-panel map-switched';
+      stage.classList.add('map-selected');
+    }
+    activeKind = kind;
     const current = groups.find(group => group.kind === kind);
     for (const group of groups) {
       group.node.setAttribute('aria-pressed',String(group === current));

@@ -92,7 +92,8 @@ body.account-ready {
 .footprint-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 23px}
 .footprint-body {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(240px,1fr);border-block:1px solid var(--line)}
 .footprint-stage {
-  min-height:270px;position:relative;isolation:isolate;overflow:hidden;
+  /* Decorative orbits extend outside the stage. Focusing a node must not scroll it. */
+  min-height:270px;position:relative;isolation:isolate;overflow:hidden;overflow:clip;
   background:radial-gradient(circle,#508eda3d 1px,transparent 1.2px) center / 19px 19px,
     radial-gradient(ellipse at center,#1e508e80,transparent 70%),#0a1422;
 }
@@ -193,3 +194,96 @@ body.account-ready {
   .map-example .light-prism {width:43px;height:42px}
   .map-example .footprint-node {padding:4px;gap:4px}
 }
+
+/* Motion is opt-in. The resting layout works with or without animation. */
+.pulse-ring strong {font-variant-numeric:tabular-nums}
+.pulse-gain {display:none}
+@media (prefers-reduced-motion:no-preference) {
+  .account-ready {--settle:cubic-bezier(.2,.72,.24,1)}
+  .account-ready [role=tabpanel]:not([hidden]),
+  .account-ready dialog[open]:not(.fallback-dialog),
+  .account-ready .profile-menu:not([hidden]),
+  .pulse-help[open] > div,
+  .map-switched > * {animation:pt-reveal .24s var(--settle) backwards}
+  .account-ready dialog[open]::backdrop {animation:pt-fade .18s ease-out}
+  .home-arrive .pulse-score,.home-arrive .pulse-steps,.home-arrive > .footprint,
+  .home-arrive .home-latest {animation:pt-reveal .42s var(--settle) backwards}
+  .home-arrive .pulse-steps {animation-delay:65ms}
+  .home-arrive > .footprint {animation-delay:120ms}
+  .home-arrive .home-latest {animation-delay:155ms}
+
+  .pulse-improved {animation:pt-glow 1.15s ease-out}
+  .pulse-gain {
+    display:block;position:absolute;top:3%;right:-3%;pointer-events:none;
+    padding:3px 9px;border:1px solid #78ffe4a6;border-radius:20px;
+    background:#0b373b;color:#9dffed;box-shadow:0 2px 15px #43dbc24d;
+    font-size:clamp(12px,10cqi,16px);font-weight:650;line-height:1.35;
+    opacity:0;animation:pt-gain 1.75s var(--settle) both;
+  }
+  .pulse-score,.pulse-steps,.home-latest,.account-ready .button,.avatar-button,
+  .pulse-symbol,.pulse-arrow,.footprint-node,.account-ready .nav-icon {
+    transition:translate .2s var(--settle),scale .18s var(--settle),box-shadow .3s ease,
+      border-color .25s ease,background-color .2s ease,color .2s ease;
+  }
+  .account-ready .button:active:not(:disabled),.avatar-button:active,
+  .footprint-node:active {scale:.97}
+  .account-ready .action-check input:enabled:active {scale:.9}
+  .account-ready .action-check span {transition:opacity .2s}
+  .account-ready .action-check input.just-completed {animation:pt-check .34s var(--settle)}
+  .account-ready .profile-menu button {transition:background-color .18s}
+
+  /* One short pass on entry. Selecting another branch relights just that beam. */
+  .map-arrive .light-prism {animation:pt-turn 4.2s ease-in-out}
+  .map-arrive .light-prism i {animation:pt-facet 3.6s ease-in-out}
+  .map-arrive .light-prism i:nth-child(2) {animation-delay:.33s}
+  .map-arrive .light-prism i:nth-child(3) {animation-delay:.6s}
+  .map-arrive .beam {animation:pt-ray .68s var(--settle) backwards}
+  .map-arrive .beam-phone {animation-delay:.1s}
+  .map-arrive .beam-username {animation-delay:.2s}
+  .beam {transition:opacity .22s}
+  :is(.map-arrive,.map-selected) .beam.is-active::after {
+    content:"";position:absolute;inset:0;pointer-events:none;
+    background:linear-gradient(90deg,transparent 42%,#c6fbff 48%,white 50%,#c6fbff 52%,transparent 58%);
+    --travel:-32%;animation:pt-signal 1.15s ease-in-out both;
+  }
+  .beam-username.is-active::after {--travel:32%}
+  .map-arrive:not(.map-selected) .beam.is-active::after {animation-delay:.35s}
+  :is(.map-arrive,.map-selected) .footprint-node[aria-pressed=true] {animation:pt-node .58s ease-out}
+  .map-switched > :nth-child(2) {animation-delay:35ms}
+  .map-switched > :nth-child(n+3) {animation-delay:65ms}
+}
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+  .pulse-score:hover,.pulse-steps:hover,.home-latest:hover {
+    translate:0 -2px;border-color:#41698d;box-shadow:0 10px 24px #020d203d;
+  }
+  .account-ready .button:hover:not(:disabled),.avatar-button:hover,
+  .footprint-node:hover {translate:0 -2px}
+  .pulse-step:hover:not(:disabled) .pulse-symbol,.account-tabs [role=tab]:hover .nav-icon {scale:1.06}
+  .pulse-step:hover:not(:disabled) .pulse-arrow,.footprint-row:hover .pulse-arrow {translate:3px 0}
+}
+@media (max-width:760px) and (prefers-reduced-motion:no-preference) {
+  .map-arrive .light-prism {animation-duration:2.4s}
+  .map-arrive .light-prism i {animation:none}
+  .account-ready [role=tabpanel]:not([hidden]),.account-ready dialog[open]:not(.fallback-dialog) {animation-name:pt-fade}
+  .pulse-gain {right:-7%;padding:2px 6px}
+}
+@keyframes pt-fade {from {opacity:0}}
+@keyframes pt-reveal {from {opacity:0;translate:0 7px}}
+@keyframes pt-check {0% {scale:.85} 50% {scale:1.18} 100% {scale:1}}
+@keyframes pt-glow {
+  28% {box-shadow:0 0 36px #56e8d663,inset 0 0 30px #4bd3cb4d}
+}
+@keyframes pt-gain {
+  0% {opacity:0;transform:translateY(12px) scale(.8)}
+  18%,72% {opacity:1;transform:translateY(0) scale(1)}
+  100% {opacity:0;transform:translateY(-8px)}
+}
+@keyframes pt-turn {
+  0%,100% {transform:translate(-50%,-53%) perspective(240px) rotateY(0) rotateZ(0)}
+  32% {transform:translate(-50%,-60%) perspective(240px) rotateY(28deg) rotateZ(6deg)}
+  68% {transform:translate(-50%,-55%) perspective(240px) rotateY(-21deg) rotateZ(-4deg)}
+}
+@keyframes pt-facet {32% {filter:brightness(1.38)} 66% {filter:brightness(.85)}}
+@keyframes pt-ray {from {transform:scale(0);opacity:0}}
+@keyframes pt-signal {from {transform:translateX(0)} to {transform:translateX(var(--travel))}}
+@keyframes pt-node {42% {border-color:#bdffff;box-shadow:0 0 26px #64caff61,inset 0 0 18px #65d8ff3b}}

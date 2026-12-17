@@ -108,6 +108,7 @@ function buildFindingNextSteps(item, {onToggle, busy = false} = {}) {
       const row = reportUiText('li', '', '');
       const label = reportUiText('label', 'action-check', '');
       const input = document.createElement('input'); input.type = 'checkbox';
+      input.dataset.actionId = action.id;
       input.checked = action.completed === true; input.disabled = busy;
       input.onchange = () => onToggle(action.id, input.checked);
       label.append(input, reportUiText('span', '', action.label)); row.append(label); list.append(row);
