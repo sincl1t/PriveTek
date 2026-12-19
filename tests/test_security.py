@@ -92,7 +92,7 @@ def test_log_filter_minimizes_contact_secrets_and_job_ids():
         ('b'*32, '%2B12025550123'), None)
     PrivacyFilter().filter(record)
     text = record.getMessage()
-    assert 'job='+'b'*12 in text
+    assert 'job=' not in text and 'b'*12 not in text
     assert all(value not in text for value in ('b'*32, '0123', 'private', '12345678'))
 
 

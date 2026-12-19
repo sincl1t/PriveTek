@@ -246,12 +246,12 @@ async def start_submission(submission, *, owner_user_id=None):
             try:
                 await run_in_threadpool(job_store.record, job_id, 'failed')
             except Exception:
-                logger.error('job=%s status_store_failed', job_id)
+                logger.error('report status_store_failed')
         guard.cancel(job_id)
         slots.release()
-        logger.error('job=%s stage=start failed=%s', job_id, type(error).__name__)
+        logger.error('report stage=%s failed=%s', 'start', type(error).__name__)
         raise HTTPException(503, 'Не удалось запустить обработку') from None
-    logger.info('job=%s accepted', job_id)
+    logger.info('report accepted')
     return PlainTextResponse('ok', headers={'X-Request-ID': job_id})
 
 
@@ -281,14 +281,14 @@ def background_task(submission, job_id):
         job_store.record(job_id, 'sending')
         email_sender.send_report(str(submission.Email), pdf_content)
         job_store.record(job_id, 'provider_accepted')
-        logger.info('job=%s submitted_to_mail_provider', job_id)
+        logger.info('report submitted_to_mail_provider')
     except Exception as error:
         try:
             job_store.record(job_id, 'delivery_unknown' if stage == 'mail' else 'failed')
         except Exception:
-            logger.error('job=%s status_store_failed', job_id)
+            logger.error('report status_store_failed')
         # SMTP exceptions may contain addresses; do not log their message or traceback.
-        logger.error('job=%s stage=%s failed=%s', job_id, stage, type(error).__name__)
+        logger.error('report stage=%s failed=%s', stage, type(error).__name__)
     finally:
         guard.finish(job_id)
         slots.release()
