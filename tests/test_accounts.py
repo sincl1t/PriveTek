@@ -262,16 +262,16 @@ def test_db_history_pagination_and_owner_filter(db):
 
 def test_archive_failure_stops_mail_and_marks_order_failed(settings,monkeypatch,tmp_path,caplog):
     import osint
-    pdf=tmp_path/'report.pdf';pdf.write_bytes(b'%PDF-test')
     monkeypatch.setattr(osint,'search',lambda **kwargs:{})
-    monkeypatch.setattr(server.pdf_gen,'create_report',lambda results:str(pdf))
+    monkeypatch.setattr(server.pdf_gen,'render_report',lambda results:b'%PDF-test')
     monkeypatch.setattr(store,'save_report',MagicMock(side_effect=RuntimeError('private storage failure')))
     monkeypatch.setattr(job_store,'record',MagicMock())
     mail=MagicMock();monkeypatch.setattr(server.email_sender,'send_report',mail)
     monkeypatch.setattr(server,'slots',MagicMock())
     server.background_task(server.Submission(Email='owner@example.com'),'c'*32)
     mail.assert_not_called()
-    assert not pdf.exists()
+    store.save_report.assert_called_once()
+    assert store.save_report.call_args.args[1] == b'%PDF-test'
     assert job_store.record.call_args.args==('c'*32,'failed')
     assert 'stage=archive' in caplog.text and 'private storage failure' not in caplog.text
 

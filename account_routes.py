@@ -126,11 +126,6 @@ def session_response(request, token):
 def action(data, request, name):
     ready()
     if name in ('sms-start', 'sms-verify'):
-        import sms_provider
-        if not sms_provider.configured():
-            raise HTTPException(404, 'Вход по SMS пока не подключён')
-    store.cleanup()
-    if name in ('sms-start', 'sms-verify'):
         import phone_auth
         import sms_provider
         if not sms_provider.configured():
@@ -698,11 +693,8 @@ def identity_pdf(job_id: str, request: Request):
     if snapshot is None:
         raise HTTPException(404, 'Карточка не найдена')
     quota(request, user['email'], 'identity-pdf', 10)
-    import tempfile
     import pdf_gen
-    with tempfile.TemporaryDirectory(prefix='privetek-identity-') as directory:
-        path = pdf_gen.create_report({'identity_resolution': identity_view(snapshot), 'identity_only': True}, directory)
-        content = Path(path).read_bytes()
+    content = pdf_gen.render_report({'identity_resolution': identity_view(snapshot), 'identity_only': True})
     return Response(content, media_type='application/pdf', headers={**HEADERS,
         'Content-Disposition': 'attachment; filename="PriveTek-identity.pdf"'})
 

@@ -104,18 +104,26 @@ def test_busy(monkeypatch, smtp_env):
     assert TestClient(server.app, headers={'X-Webhook-Secret': 'test-webhook-key'}).post('/', data={'Email': 'reader@example.com'}).status_code == 503
 
 
-def test_pipeline(tmp_path, monkeypatch, caplog):
+def test_pipeline(monkeypatch, caplog):
+    # The PDF library must never receive a filename from the live report pipeline.
+    original_output = pdf_gen.BrandedPDF.output
+
+    def memory_only(pdf):
+        return original_output(pdf)
+
+    monkeypatch.setattr(pdf_gen.BrandedPDF, 'output', memory_only)
     monkeypatch.setattr(osint, 'search', lambda **kwargs: SAMPLE)
-    create = pdf_gen.create_report
-    monkeypatch.setattr(pdf_gen, 'create_report', lambda data: create(data, tmp_path))
+    export = MagicMock(side_effect=AssertionError('unexpected PDF file export'))
+    monkeypatch.setattr(pdf_gen, 'create_report', export)
     attachments = []
-    send = MagicMock(side_effect=lambda recipient, path: attachments.append(Path(path).read_bytes()))
+    send = MagicMock(side_effect=lambda recipient, content: attachments.append(content))
     monkeypatch.setattr(email_sender, 'send_report', send)
     slots = MagicMock()
     monkeypatch.setattr(server, 'slots', slots)
     server.background_task(server.Submission(Email='reader@example.com'), 'demo-job')
     assert attachments[0].startswith(b'%PDF-')
-    assert not Path(send.call_args.args[1]).exists()
+    assert isinstance(send.call_args.args[1], bytes)
+    export.assert_not_called()
     slots.release.assert_called_once()
     assert 'reader@example.com' not in caplog.text
 

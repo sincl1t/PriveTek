@@ -89,6 +89,8 @@ def finish_login(challenge, code, session_hash):
         email_matches = (user['mfa_enabled'] and not user['mfa_secret'] and row['email_code_hash']
                          and secrets.compare_digest(row['email_code_hash'], crypto.digest('mfa-email', challenge + ':' + code)))
         if not email_matches and not consume_factor(db, user, code):
+            if row['attempts'] >= 4:
+                db.execute('DELETE FROM privetek_mfa_challenges WHERE token_hash=%s', (key,))
             return False
         db.execute('DELETE FROM privetek_mfa_challenges WHERE token_hash=%s', (key,))
         db.execute('INSERT INTO privetek_sessions (token_hash,user_id,expires_at) VALUES (%s,%s,%s)',

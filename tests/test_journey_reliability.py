@@ -69,7 +69,7 @@ def test_db_new_user_draft_to_real_pdf_with_mocked_sources(db,monkeypatch,tmp_pa
     monkeypatch.setattr(osint,'search',search)
     monkeypatch.setenv('AI_SUMMARY_ENABLED','false')
     sent=[]
-    monkeypatch.setattr(server.email_sender,'send_report',lambda email,path:sent.append((email,Path(path).read_bytes())))
+    monkeypatch.setattr(server.email_sender,'send_report',lambda email,content:sent.append((email,content)))
     monkeypatch.setattr(server,'guard',SubmissionGuard())
     queued=[]
     monkeypatch.setattr(server,'threading',SimpleNamespace(Thread=lambda **kw:SimpleNamespace(start=lambda:queued.append(kw))))

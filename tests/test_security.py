@@ -1,5 +1,4 @@
 import logging
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -87,19 +86,38 @@ def test_privacy_filter_redacts_url_email_exception():
     assert record.exc_info is None
 
 
-def test_failed_mail_also_removes_pdf(tmp_path, monkeypatch):
+def test_log_filter_minimizes_contact_secrets_and_job_ids():
+    record = logging.LogRecord('test', logging.INFO, '', 0,
+        'job=%s phone=12025550123, +1 (202) 555-0123, %s, Authorization: Bearer private, otp=12345678',
+        ('b'*32, '%2B12025550123'), None)
+    PrivacyFilter().filter(record)
+    text = record.getMessage()
+    assert 'job='+'b'*12 in text
+    assert all(value not in text for value in ('b'*32, '0123', 'private', '12345678'))
+
+
+def test_access_log_keeps_status_without_client_or_target():
+    from uvicorn.logging import AccessFormatter
+    record = logging.LogRecord('uvicorn.access', logging.INFO, '', 0,
+        '%s - "%s %s HTTP/%s" %d', ('192.0.2.1', 'GET', '/private?token=test', '1.1', 200), None)
+    PrivacyFilter().filter(record)
+    text = AccessFormatter('%(client_addr)s %(request_line)s %(status_code)s', use_colors=False).format(record)
+    assert '200' in text and 'GET' in text
+    assert '192.0.2.1' not in text and 'private' not in text
+
+
+def test_failed_mail_uses_memory_pdf(monkeypatch):
     import osint
-    path = tmp_path / 'report.pdf'
-    path.write_bytes(b'%PDF-test')
+    content = b'%PDF-test'
     monkeypatch.setattr(osint, 'search', lambda **kw: {})
-    monkeypatch.setattr(server.pdf_gen, 'create_report', lambda data: str(path))
+    monkeypatch.setattr(server.pdf_gen, 'render_report', lambda data: content)
     monkeypatch.setattr(server.email_sender, 'send_report', MagicMock(side_effect=RuntimeError()))
     store = MagicMock()
     monkeypatch.setattr(server.job_store, 'record', store)
     slots = MagicMock()
     monkeypatch.setattr(server, 'slots', slots)
     server.background_task(server.Submission(Email='reader@example.com'), 'a'*32)
-    assert not path.exists()
+    server.email_sender.send_report.assert_called_once_with('reader@example.com', content)
     assert store.call_args.args == ('a'*32, 'delivery_unknown')
     slots.release.assert_called_once()
 

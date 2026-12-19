@@ -87,14 +87,12 @@ class BrandedPDF(FPDF):
 
 
 
-def create_report(data, output_dir=None):
+def render_report(data) -> bytes:
+    """Render a report without writing a plaintext file."""
     data = prepare(data)
     from finding_advice import decorate, for_analysis_item
     if isinstance(data.get('identity_resolution'), dict):
         data['identity_resolution'] = decorate(data['identity_resolution'])
-    directory = Path(output_dir) if output_dir is not None else BASE_DIR / 'reports'
-    directory.mkdir(parents=True, exist_ok=True)
-    pdf_path = directory / f'report_{uuid4().hex}.pdf'
     font_path = BASE_DIR / 'DejaVuSansCondensed.ttf'
     if not font_path.is_file():
         raise FileNotFoundError('Нет шрифта DejaVuSansCondensed.ttf рядом с pdf_gen.py')
@@ -365,5 +363,15 @@ def create_report(data, output_dir=None):
         pdf.ln(4)
         paragraph('Источники утечек: Have I Been Pwned (https://haveibeenpwned.com/), Powered by LeakCheck (https://leakcheck.io/). Полнота баз не гарантируется.', 9)
     paragraph('Отчёт охватывает только подключённые источники. Ошибки и ограничения источников могут влиять на полноту результатов.', 10)
-    pdf.output(str(pdf_path))
+    return bytes(pdf.output())
+
+
+def create_report(data, output_dir=None):
+    """File export for local demos and audit tools only."""
+    content = render_report(data)
+    directory = Path(output_dir) if output_dir is not None else BASE_DIR / 'reports'
+    directory.mkdir(parents=True, exist_ok=True)
+    pdf_path = directory / f'report_{uuid4().hex}.pdf'
+    with pdf_path.open('xb') as stream:
+        stream.write(content)
     return str(pdf_path)

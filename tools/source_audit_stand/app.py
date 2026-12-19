@@ -219,7 +219,7 @@ def serve(origin, listener, cert_path, key_path, verify):
     original_search = osint.search
     original_run_checks = osint.run_checks
     original_record = server.job_store.record
-    original_pdf = server.pdf_gen.create_report
+    original_pdf = server.pdf_gen.render_report
     original_save = account_store.save_report
     original_reserve = server.guard.reserve
     original_profile_check = public_sources.check_profile
@@ -266,15 +266,15 @@ def serve(origin, listener, cert_path, key_path, verify):
 
     def create_pdf(data, *args, **kwargs):
         trace('Сборка PDF', checks_count=len(data.get('checks', [])))
-        path = original_pdf(data, *args, **kwargs)
-        trace('PDF создан', bytes=Path(path).stat().st_size)
+        content = original_pdf(data, *args, **kwargs)
+        trace('PDF создан', bytes=len(content))
         if data.get('checks'):
             try:
-                text = '\n'.join(page.extract_text() or '' for page in PdfReader(path).pages)
+                text = '\n'.join(page.extract_text() or '' for page in PdfReader(BytesIO(content)).pages)
                 audit_log.report(text)
             except Exception as error:
                 trace('Не удалось прочитать PDF для журнала', error_type=type(error).__name__)
-        return path
+        return content
 
     def save_report(*args, **kwargs):
         value = original_save(*args, **kwargs)
@@ -341,7 +341,7 @@ def serve(origin, listener, cert_path, key_path, verify):
                 patch.object(osint.discovery, "run", no_discovery), \
                 patch.object(server.guard, "reserve", reserve), \
                 patch.object(server.job_store, "record", record), \
-                patch.object(server.pdf_gen, "create_report", create_pdf), \
+                patch.object(server.pdf_gen, "render_report", create_pdf), \
                 patch.object(account_store, "save_report", save_report), \
                 patch.object(httpx, "get", lookup_http), \
                 patch.object(httpx, "post", send_mail), \

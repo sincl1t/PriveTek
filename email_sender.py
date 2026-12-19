@@ -40,10 +40,10 @@ class SMTPSettings:
                    os.environ['SMTP_PASSWORD'], mailbox(os.environ['SMTP_FROM']), security)
 
 
-def send_smtp_report(to_email: str, pdf_path: str):
+def send_smtp_report(to_email: str, pdf_path: str | Path | bytes):
     settings = SMTPSettings.from_env()
     recipient = mailbox(to_email)
-    content = Path(pdf_path).read_bytes()
+    content = pdf_path if isinstance(pdf_path, bytes) else Path(pdf_path).read_bytes()
     if not content.startswith(b'%PDF-'):
         raise ValueError('Вложение должно быть PDF')
     message = EmailMessage()
@@ -104,7 +104,7 @@ class DeliveryError(RuntimeError):
 def send_brevo_report(to_email, pdf_path):
     settings = BrevoSettings.from_env()
     recipient = mailbox(to_email)
-    content = Path(pdf_path).read_bytes()
+    content = pdf_path if isinstance(pdf_path, bytes) else Path(pdf_path).read_bytes()
     if not content.startswith(b'%PDF-'):
         raise ValueError('Вложение должно быть PDF')
     payload = {
@@ -135,7 +135,7 @@ def send_brevo_report(to_email, pdf_path):
     return message_id
 
 
-def send_report(to_email: str, pdf_path: str):
+def send_report(to_email: str, pdf_path: str | Path | bytes):
     if validate_settings() == 'brevo':
         return send_brevo_report(to_email, pdf_path)
     return send_smtp_report(to_email, pdf_path)
