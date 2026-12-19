@@ -29,8 +29,6 @@ def issue(phone,purpose,user_id=None):
     code=''.join(secrets.choice('0123456789') for _ in range(8))
     allowed=key in os.getenv('SMS_PILOT_PHONE_HASHES','').split(',')
     with job_store.connect() as db:
-        db.execute("DELETE FROM privetek_phone_codes WHERE expires_at<now()-interval '1 day'")
-        db.execute("DELETE FROM privetek_sms_budget WHERE day<CURRENT_DATE-90")
         db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(key,))
         if db.execute("SELECT id FROM privetek_phone_codes WHERE phone_key=%s AND expires_at>now()+interval '4 minutes'",(key,)).fetchone():
             raise ValueError('Повторите запрос через минуту')
@@ -43,8 +41,10 @@ def issue(phone,purpose,user_id=None):
             can_send=bool(row)
         # Latest issuance invalidates prior codes, including uncertain sends.
         db.execute('DELETE FROM privetek_phone_codes WHERE phone_key=%s AND purpose=%s',(key,purpose))
+        # Only binding needs the phone value later. Login and cooldown use the keyed digest.
+        ciphertext = crypto.report_cipher().encrypt(phone.encode()) if can_send and purpose == 'bind' else b''
         db.execute('INSERT INTO privetek_phone_codes(id,user_id,purpose,phone_key,ciphertext,code_hash,expires_at) VALUES (%s,%s,%s,%s,%s,%s,%s)',
-            (challenge,owner if can_send else None,purpose,key,crypto.report_cipher().encrypt(phone.encode()),crypto.digest('sms-code',challenge+':'+code),now()+timedelta(minutes=5)))
+            (challenge,owner if can_send else None,purpose,key,ciphertext,crypto.digest('sms-code',challenge+':'+code),now()+timedelta(minutes=5)))
     if can_send:
         try:sms_provider.send_code(phone,code)
         except sms_provider.SmsUnavailable:return challenge

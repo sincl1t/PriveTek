@@ -47,6 +47,8 @@ def test_phone_binding_login_and_replay_protection(db,monkeypatch):
         r=c.post('/api/account/auth/sms-start',json={'phone':'+12025550123'})
     assert r.status_code==200,r.text
     challenge=r.json()['challenge_id'];code=sent[-1][1]
+    with job_store.connect() as conn:
+        assert conn.execute('SELECT ciphertext FROM privetek_phone_codes WHERE id=%s',(challenge,)).fetchone()['ciphertext']==b''
     assert c.post('/api/account/auth/sms-verify',json={'challenge_id':challenge,'code':code}).status_code==200
     assert c.get('/api/account/me').json()['email']=='owner@example.com'
     assert c.post('/api/account/auth/sms-verify',json={'challenge_id':challenge,'code':code}).status_code==400

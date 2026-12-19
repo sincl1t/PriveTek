@@ -45,7 +45,7 @@ def put_code(challenge, email, purpose, code_hash, pending_hash):
         db.execute('''INSERT INTO privetek_account_codes
             (id,email,email_key,purpose,code_hash,pending_password_hash,expires_at)
             VALUES (%s,%s,%s,%s,%s,%s,%s)''',
-            (challenge, email, key, purpose, code_hash, pending_hash, now() + timedelta(minutes=10)))
+            (challenge, email if purpose == 'register' else '', key, purpose, code_hash, pending_hash, now() + timedelta(minutes=10)))
     return True
 
 
@@ -60,7 +60,10 @@ def redeem(challenge, supplied_hash, purpose, new_hash=None):
         if not row or row['purpose'] != purpose or row['used_at'] or row['attempts'] >= 5 or row['expires_at'] <= now():
             return False
         if not secrets.compare_digest(row['code_hash'], supplied_hash):
-            db.execute('UPDATE privetek_account_codes SET attempts = attempts + 1 WHERE id = %s', (challenge,))
+            if row['attempts'] >= 4:
+                db.execute('DELETE FROM privetek_account_codes WHERE id = %s', (challenge,))
+            else:
+                db.execute('UPDATE privetek_account_codes SET attempts = attempts + 1 WHERE id = %s', (challenge,))
             return False
         if purpose == 'register':
             created = db.execute('''INSERT INTO privetek_users (id,email,email_key,password_hash)
@@ -77,7 +80,8 @@ def redeem(challenge, supplied_hash, purpose, new_hash=None):
             db.execute('DELETE FROM privetek_sessions WHERE user_id = %s', (user['id'],))
             db.execute('DELETE FROM privetek_mfa_challenges WHERE user_id = %s', (user['id'],))
             db.execute('DELETE FROM privetek_mfa_setup WHERE user_id = %s', (user['id'],))
-        db.execute('UPDATE privetek_account_codes SET used_at = CURRENT_TIMESTAMP, pending_password_hash = NULL WHERE id = %s', (challenge,))
+        # registered() has copied the attribution before the challenge FK cascades.
+        db.execute('DELETE FROM privetek_account_codes WHERE id = %s', (challenge,))
     return True
 
 
@@ -133,10 +137,13 @@ def list_jobs(owner_key, limit=20, offset=0):
 
 
 def save_report(job_id, pdf_path, identity=None):
-    path = Path(pdf_path)
-    if path.stat().st_size > 5 * 1024 * 1024:
-        raise ValueError('Report too large')
-    content = path.read_bytes()
+    if isinstance(pdf_path, bytes):
+        content = pdf_path
+    else:
+        path = Path(pdf_path)
+        if path.stat().st_size > 5 * 1024 * 1024:
+            raise ValueError('Report too large')
+        content = path.read_bytes()
     if not content.startswith(b'%PDF-') or len(content) > 5 * 1024 * 1024:
         raise ValueError('Report invalid or too large')
     ciphertext = report_cipher().encrypt(content)
@@ -216,17 +223,10 @@ def delete_account(user_id, owner_key, token_hash, password):
 
 
 def cleanup():
-    """Run daily and on account requests; bounded data lifetimes, not only hidden UI."""
-    with job_store.connect() as db:
-        db.execute('DELETE FROM privetek_account_reports WHERE expires_at <= CURRENT_TIMESTAMP')
-        db.execute('UPDATE privetek_profile_search SET ciphertext=NULL,result_until=NULL WHERE result_until <= now()')
-        db.execute('DELETE FROM privetek_sessions WHERE expires_at <= CURRENT_TIMESTAMP')
-        db.execute('DELETE FROM privetek_account_codes WHERE expires_at <= CURRENT_TIMESTAMP')
-        db.execute('DELETE FROM privetek_phone_codes WHERE expires_at <= CURRENT_TIMESTAMP')
-        db.execute('DELETE FROM privetek_mfa_setup WHERE expires_at <= CURRENT_TIMESTAMP')
-        db.execute('DELETE FROM privetek_mfa_challenges WHERE expires_at <= CURRENT_TIMESTAMP')
-        db.execute("DELETE FROM privetek_account_limits WHERE window_start < CURRENT_TIMESTAMP - INTERVAL '2 hours'")
+    """Compatibility entry point. Optional history deletion is scheduler-only."""
     import monitor_store
+    import retention
+    retention.expire_accounts()
     monitor_store.cleanup()
 
 

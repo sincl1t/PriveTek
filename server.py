@@ -53,11 +53,10 @@ async def lifespan(app):
 
 
 async def account_cleanup_loop():
-    import account_store
+    import retention
     while True:
         try:
-            await run_in_threadpool(account_store.cleanup)
-            await run_in_threadpool(acquisition.safe, acquisition.cleanup)
+            await run_in_threadpool(retention.scheduled_cleanup)
         except Exception as error:
             logger.error('account_cleanup_failed=%s', type(error).__name__)
         await asyncio.sleep(3600)
@@ -258,7 +257,6 @@ async def start_submission(submission, *, owner_user_id=None):
 
 def background_task(submission, job_id):
     stage = 'search'
-    pdf_path = None
     try:
         job_store.record(job_id, 'searching')
         import osint
@@ -272,16 +270,16 @@ def background_task(submission, job_id):
             results['identity_resolution']['analysis_selection'] = results['analysis_selection']
         stage = 'pdf'
         job_store.record(job_id, 'generating_report')
-        pdf_path = pdf_gen.create_report(results)
+        pdf_content = pdf_gen.render_report(results)
         if account_crypto.enabled():
             # An account order is complete only when its PDF is safely available in the account.
             # Do not email a report and claim success after failing to persist its account copy.
             stage = 'archive'
             import account_store
-            account_store.save_report(job_id, pdf_path, results.get('identity_resolution'))
+            account_store.save_report(job_id, pdf_content, results.get('identity_resolution'))
         stage = 'mail'
         job_store.record(job_id, 'sending')
-        email_sender.send_report(str(submission.Email), pdf_path)
+        email_sender.send_report(str(submission.Email), pdf_content)
         job_store.record(job_id, 'provider_accepted')
         logger.info('job=%s submitted_to_mail_provider', job_id)
     except Exception as error:
@@ -292,11 +290,6 @@ def background_task(submission, job_id):
         # SMTP exceptions may contain addresses; do not log their message or traceback.
         logger.error('job=%s stage=%s failed=%s', job_id, stage, type(error).__name__)
     finally:
-        if pdf_path:
-            try:
-                Path(pdf_path).unlink(missing_ok=True)
-            except OSError:
-                logger.error('job=%s report_cleanup_failed', job_id)
         guard.finish(job_id)
         slots.release()
 
