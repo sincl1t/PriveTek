@@ -147,7 +147,8 @@ def startup_probe():
         outcome = trio.run(probe)
         with _lock:
             _latest_probe = outcome
-        logging.getLogger('privetek').info('discovery_probe=%s', json.dumps(outcome, separators=(',', ':')))
+        logging.getLogger('privetek').info('discovery_probe verified=%d total=%d',
+                                           outcome['verified_sources'], outcome['total_sources'])
     except Exception as error:
         logging.getLogger('privetek').warning('discovery_probe_failed=%s', type(error).__name__)
 

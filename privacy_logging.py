@@ -1,41 +1,110 @@
-"""Sanitize log output, including third-party HTTP request messages."""
+"""Only diagnostic events with explicitly permitted fields reach the log handlers."""
 import logging
-import re
+
+_FILTERED = object()
+_STAGES = {'start', 'search', 'pdf', 'archive', 'mail'}
+_CATEGORIES = {'accounts', 'history', 'monitoring', 'analytics'}
+_COUNTERS = {
+    'reports', 'sessions', 'email_codes', 'phone_codes', 'mfa_setup', 'mfa_challenges',
+    'rate_limits', 'sms_budget', 'chat_results', 'chat_leases', 'finished_jobs', 'busy',
+}
+_SOURCES = {
+    'GitHub', 'GitLab', 'Codeberg', 'Hugging Face', 'DEV', 'Hacker News', 'Keybase',
+    'Lichess', 'Chess.com', 'Wikipedia', 'Discourse Meta', 'Roblox', 'Scratch',
+    'Codewars', 'Bluesky', 'OpenStreetMap', 'RubyGems',
+}
+_ERRORS = {
+    'TimeoutError', 'ConnectTimeout', 'ReadTimeout', 'WriteTimeout', 'PoolTimeout',
+    'ConnectError', 'ReadError', 'HTTPError', 'HTTPStatusError', 'RemoteProtocolError',
+    'OperationalError', 'InterfaceError', 'DatabaseError', 'IntegrityError', 'QueryCanceled',
+    'LockNotAvailable', 'ForeignKeyViolation', 'DeadlockDetected', 'UniqueViolation',
+    'RuntimeError', 'ValueError', 'TypeError', 'KeyError', 'AttributeError', 'OSError',
+    'InvalidToken', 'JSONDecodeError', 'DeliveryError', 'StoreNotConfigured',
+}
+_FAILURES = {
+    'discovery_probe_failed=%s', 'monitor_notice_unconfirmed=%s',
+    'monitor_scan_failed=%s', 'account_cleanup_failed=%s',
+}
+_FIXED = {
+    'report accepted', 'report submitted_to_mail_provider', 'report status_store_failed',
+    'analytics_write_unavailable', 'Application startup complete.',
+    'Waiting for application startup.', 'Shutting down', 'Application shutdown complete.',
+    'Waiting for application shutdown.', 'Exception in ASGI application',
+}
+
+
+def _choice(value, choices, fallback='other'):
+    return value if type(value) is str and value in choices else fallback
+
+
+def _number(value, low=0, high=9999999):
+    return value if type(value) is int and low <= value <= high else 0
+
+
+def _diagnostic(record):
+    # Never format arbitrary messages or interpolate user input, even for an exception.
+    fmt, args = record.msg, record.args
+    if type(fmt) is not str:
+        return 'diagnostic redacted'
+    if fmt in _FIXED and not args:
+        return fmt
+    if record.name == 'uvicorn.error' and fmt.startswith('Uvicorn running on '):
+        return 'server ready'
+    if record.name not in ('privetek', 'privetek.profile_search'):
+        return 'diagnostic redacted'
+    if fmt == 'retention category=%s counts=%s' and isinstance(args, tuple) and len(args) == 2:
+        category, counts = args
+        if type(counts) is dict:
+            safe = {k: _number(counts[k]) for k in sorted(_COUNTERS) if k in counts}
+            return fmt % (_choice(category, _CATEGORIES), safe)
+    if not isinstance(args, tuple):
+        return 'diagnostic redacted'
+    if fmt in _FAILURES and len(args) == 1:
+        return fmt % _choice(args[0], _ERRORS)
+    if len(args) == 2:
+        first, second = args
+        if fmt == 'report stage=%s failed=%s':
+            return fmt % (_choice(first, _STAGES), _choice(second, _ERRORS))
+        if fmt == 'account_cleanup_failed=%s category=%s':
+            return fmt % (_choice(first, _ERRORS), _choice(second, _CATEGORIES))
+        if fmt == 'discovery_probe verified=%d total=%d':
+            return fmt % (_number(first), _number(second))
+        if fmt == 'profile_source_unavailable source=%s http=%s':
+            return fmt % (_choice(first, _SOURCES), _number(second, 100, 599))
+        if fmt == 'profile_source_unavailable source=%s reason=%s':
+            return fmt % (_choice(first, _SOURCES), _choice(second, _ERRORS))
+    return 'diagnostic redacted'
 
 
 class PrivacyFilter(logging.Filter):
     def filter(self, record):
-        # Uvicorn's AccessFormatter unpacks five arguments. Keep only the method,
-        # protocol version and status, never the client address or request target.
-        if record.name == 'uvicorn.access' and isinstance(record.args, tuple) and len(record.args) == 5:
-            _, method, _, version, status = record.args
-            record.args = ('[client]', method, '[path]', version, status)
-            record.exc_info = record.exc_text = record.stack_info = None
+        if getattr(record, '_privetek_filtered', None) is _FILTERED:
             return True
-        message = record.getMessage()
-        message = re.sub(r'https?://[^\s\"\']+', '[URL redacted]', message)
-        message = re.sub(r'[\w.+%-]+(?:@|%40)[\w.-]+', '[email redacted]', message,
-                         flags=re.IGNORECASE)
-        # Keep a short correlation prefix instead of a reusable full job identifier.
-        message = re.sub(r'\bjob=([a-f0-9]{12})[a-f0-9]{20}\b', r'job=\1…', message, flags=re.I)
-        message = re.sub(r'(?<!\w)(?:\+|%2[Bb])\d(?:[ ()-]{0,3}\d){7,14}(?!\d)',
-                         '[phone redacted]', message)
-        message = re.sub(r'(?i)\b(authorization|password|api[_-]?key|token|phone|otp)\s*[:=]\s*'
-                         r'(?:(?:bearer|basic)\s+)?[^,\n;]+', r'\1=[redacted]', message)
-        record.msg, record.args = message, ()
-        # Exception text can contain request bodies, credentials or personal data.
-        if record.exc_info:
-            record.msg += ' exception=' + record.exc_info[0].__name__
-            record.exc_info = None
-        record.exc_text = None
-        record.stack_info = None
+        error = record.exc_info[0] if record.exc_info else None
+        record.exc_info = record.exc_text = record.stack_info = None
+        record.__dict__.pop('color_message', None)
+        record.__dict__.pop('message', None)
+        if record.name == 'uvicorn.access':
+            # AccessFormatter requires a five-tuple. Never retain client or target.
+            if not isinstance(record.args, tuple) or len(record.args) != 5:
+                return False
+            _, method, _, version, status = record.args
+            record.msg = '%s - "%s %s HTTP/%s" %d'
+            record.args = ('[client]', _choice(method, {'GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'}),
+                           '[path]', _choice(version, {'1.0','1.1','2','2.0','3'}), _number(status, 100, 599))
+            record._privetek_filtered = _FILTERED
+            return True
+        record.msg, record.args = _diagnostic(record), ()
+        if error:
+            record.msg += ' exception=' + _choice(error.__name__, _ERRORS)
+        record._privetek_filtered = _FILTERED
         return True
 
 
 def configure_logging():
-    logging.basicConfig(level=logging.INFO,
-                        format='%(asctime)s %(levelname)s %(message)s')
-    for name in ('', 'uvicorn', 'uvicorn.error', 'uvicorn.access', 'httpx', 'httpcore'):
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+    for name in ('', 'privetek', 'privetek.profile_search', 'uvicorn', 'uvicorn.error',
+                 'uvicorn.access', 'httpx', 'httpcore'):
         logger = logging.getLogger(name)
         for handler in logger.handlers:
             if not any(isinstance(item, PrivacyFilter) for item in handler.filters):
