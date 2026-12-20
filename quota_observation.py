@@ -13,17 +13,21 @@ from account_crypto import digest
 
 # Verification only. The one-off signing key and source HMAC never leave Timeweb.
 PUBLIC = Ed25519PublicKey.from_public_bytes(bytes.fromhex(
-    'ee967372cc8758799b3202ce4f71769c09e2b185d4d97fb175b9cd68e2461f23'))
-DOMAIN = b'privetek/observe/76\0'
-DURATION = 65 * 60
+    '76502b698f3bfff64bbf705d2506cd0f1523932d5b4ea599e8e99d2bfc027ef0'))
+DOMAIN = b'privetek/observe/78\0'
+DURATION = 12 * 60
 EXPIRES = 1797876000
 HEADER = 'x-privetek-observation'
 current = ContextVar('observation', default=None)
 lock = threading.Lock()
 started = 0
 last_log = -1
-counts = [0] * 9  # verified requests, missing/invalid, four groups, unpaired, divergence, DB errors
-groups = {'draft:ip': 3, 'analytics-visit:ip': 4, 'analytics-event:ip': 5}
+counts = [0] * 15  # fixed numeric fields only
+groups = {'draft:ip': 3, 'analytics-visit:ip': 4, 'analytics-event:ip': 5,
+          'login:ip': 9, 'mfa-login:ip': 10, 'mfa-email-send:ip': 11}
+responses = {('POST', '/api/account/auth/login'): 12,
+             ('POST', '/api/account/auth/mfa-verify'): 13,
+             ('GET', '/api/account/me'): 14}
 logger = logging.getLogger('privetek')
 
 
@@ -111,14 +115,23 @@ def committed(index):
             counts[index] += 1
 
 
+def response(request, status):
+    # Only signed requests during this run. Never inspect credentials or cookies.
+    pair = current.get()
+    index = responses.get((request.method, request.url.path))
+    if (index is not None and status == 200 and pair and pair[2] == started
+            and started <= time.time() < started + DURATION):
+        committed(index)
+
+
 def report():
     global last_log
     if not started:
         return
     elapsed = int(time.time()) - started
     with lock:
-        if elapsed < 0 or last_log >= 65 or elapsed // 60 <= last_log:
+        if elapsed < 0 or last_log >= DURATION // 60 or elapsed // 60 <= last_log:
             return
-        last_log = min(65, elapsed // 60)
-        logger.info('quota observation minute=%d ok=%d invalid=%d account=%d draft=%d visit=%d event=%d missing=%d conflict=%d errors=%d',
+        last_log = min(DURATION // 60, elapsed // 60)
+        logger.info('quota observation minute=%d ok=%d invalid=%d account=%d draft=%d visit=%d event=%d missing=%d conflict=%d errors=%d login=%d mfa=%d send=%d login_ok=%d mfa_ok=%d me_ok=%d',
                     last_log, *counts)
