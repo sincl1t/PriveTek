@@ -22,6 +22,7 @@ import pdf_gen
 import job_store
 import acquisition
 import account_crypto
+import quota_observation
 import discovery
 from account_routes import router as account_router
 from monitor_routes import router as monitor_router
@@ -69,6 +70,15 @@ app.include_router(guest_router)
 
 @app.middleware("http")
 async def protect_account_responses(request, call_next):
+    token = quota_observation.current.set(quota_observation.begin(request))
+    try:
+        return await protected_response(request, call_next)
+    finally:
+        quota_observation.current.reset(token)
+        quota_observation.report()
+
+
+async def protected_response(request, call_next):
     private = request.url.path.startswith("/api/account/") or request.url.path.startswith("/account") or request.url.path == '/go'
     try:
         response = await call_next(request)
