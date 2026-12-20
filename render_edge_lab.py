@@ -96,4 +96,7 @@ def receiver(key):
 def create_app():
     if os.getenv('DATABASE_URL') or os.getenv('ACCOUNT_SECRET'):
         raise RuntimeError('Test receiver requires isolated environment')
+    if os.getenv('LAB_ROUTE_MODE') == 'observe':
+        from route_observer import receiver as observe
+        return observe(os.environ['LAB_TRANSPORT_KEY'].encode('ascii'))
     return receiver(os.environ['LAB_TRANSPORT_KEY'].encode('ascii'))
