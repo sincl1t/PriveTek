@@ -1,5 +1,4 @@
 """Disposable QA only. No external DB, provider, or production entry point."""
-import base64
 import contextlib
 import hmac
 import os
@@ -9,15 +8,12 @@ import secrets
 import subprocess
 import tempfile
 import time
-from uuid import uuid4
 
 import uvicorn
 from cryptography.fernet import Fernet
-from fastapi import FastAPI, Request
+from fastapi import Request
 from starlette.responses import Response
 import account_crypto as crypto
-import account_mfa
-import account_routes
 import account_store
 import email_sender
 import job_store
@@ -25,7 +21,6 @@ from edge_overlap import TransitionOrigin
 from privacy_logging import configure_logging
 
 ORIGIN = 'https://test-lk.privetek.ru'
-CASES = ('totp','mail')
 
 
 @contextlib.contextmanager
@@ -60,35 +55,35 @@ def prepare(key,fixture):
     job_store.initialize()
     with job_store.connect() as db:
         db.execute(Path('deploy/edge-pilot/transition.sql').read_text(),prepare=False)
-    for case in CASES:
-        uid=uuid4().hex
-        email=f'qa-{case}@example.com'
-        password=hmac.digest(fixture,case.encode(),'sha256').hex()
-        secret=None
-        if case=='totp':
-            raw=base64.b32encode(hmac.digest(fixture,b'authenticator','sha256')[:20])
-            secret=account_mfa.cipher().encrypt(raw)
-        with job_store.connect() as db:
-            db.execute('''INSERT INTO privetek_users(id,email,email_key,password_hash,mfa_enabled,mfa_secret)
-                VALUES(%s,%s,%s,%s,TRUE,%s)''',
-                (uid,email,crypto.email_key(email),crypto.password_hash(password),secret))
-        jid=hmac.digest(fixture,b'job-'+case.encode(),'sha256').hex()[:32]
-        job_store.record(jid,'accepted',email)
-        account_store.save_report(jid,Path('demo-report.pdf'))
-        job_store.record(jid,'provider_accepted')
-    # Only the two fixtures can log in. Mail never leaves this process.
+    if Path('.env').exists():
+        raise RuntimeError('No .env on QA')
+    from contextlib import asynccontextmanager
+    import server
+
+    @asynccontextmanager
+    async def isolated(app):
+        yield
+
+    app=server.app
+    app.router.lifespan_context=isolated
+    os.environ['STATUS_API_KEY']=hmac.digest(fixture,b'summary','sha256').hex()
     inbox={}
     def capture(to_email,code,purpose):
-        if to_email!='qa-mail@example.com' or purpose!='mfa':
+        if not re.fullmatch(r'qa-[a-z0-9]{1,16}@example[.]com',to_email) or purpose!='register':
             raise ValueError('unsupported fixture')
         inbox['mail']=(time.monotonic(),code)
+    email_sender.validate_settings=lambda:None
     email_sender.send_account_code=capture
-    app=FastAPI(openapi_url=None,docs_url=None,redoc_url=None)
-    app.include_router(account_routes.router)
-
-    @app.get('/')
-    def health():
-        return Response(b'ok')
+    def synthetic_task(submission,job_id):
+        try:
+            job_store.record(job_id,'searching')
+            job_store.record(job_id,'generating_report')
+            account_store.save_report(job_id,Path('demo-report.pdf'))
+            job_store.record(job_id,'provider_accepted')
+        finally:
+            server.guard.finish(job_id)
+            server.slots.release()
+    server.background_task=synthetic_task
 
     @app.post('/lab/mail')
     async def mail(request: Request):
@@ -106,21 +101,26 @@ def prepare(key,fixture):
         pair=source(request)
         values={}
         with job_store.connect() as db:
-            for name in ('login:ip','mfa-login:ip','mfa-email-send:ip'):
+            for name in ('draft:ip','analytics-visit:ip','analytics-event:ip','code:ip','verify:ip','login:ip','avatar-upload:ip'):
                 keys=[crypto.digest('quota:'+name,s) for s in (
                     pair.legacy,pair.tag+(':mapped' if _mapped(pair.legacy) else ''))]
                 rows=db.execute('SELECT window_start,requests FROM privetek_account_limits WHERE key=ANY(%s)',
                                 (keys,)).fetchall()
-                values[name]=rows[0]['requests'] if len(rows)==2 and rows[0]==rows[1] else -len(rows)
+                values[name]=rows[0]['requests'] if len(rows)==2 and rows[0]==rows[1] else (-1 if rows else 0)
             values['sessions']=db.execute('SELECT count(*) AS n FROM privetek_sessions').fetchone()['n']
             values['mirror']=db.execute('SELECT phase FROM privetek_edge_transition').fetchone()['phase']=='mirror'
         return values
 
-    allowed=re.compile(r'/(?:lab/(?:counts|mail)|api/account/(?:auth/(?:login|logout|mfa-verify)|me|security|jobs(?:/[0-9a-f]{32}/report)?))')
+    paths={
+      'GET':r'/(?:lab/counts|go|account(?:/login|/register|/start|/assets/[a-zA-Z0-9_.-]+|/manifest[.]webmanifest)?|api/internal/analytics/summary|api/account/(?:auth/capabilities|me|draft|profile(?:/avatar)?|monitor|phone|security|subscriptions|profile-search|jobs(?:/[0-9a-f]{32}/(?:report|identity|status))?))',
+      'POST':r'/(?:lab/mail|account/start|api/account/(?:auth/(?:login|logout|register|verify)|analytics/event|jobs))',
+      'PUT':r'/api/account/profile/avatar',
+      'DELETE':r'/api/account/(?:draft|profile/avatar)',
+    }
     async def limited(scope,receive,send):
         if scope['type']=='http' and scope['path']!='/':
             pair=scope.get('privetek.verified_pair')
-            if not pair or pair.legacy not in ('192.0.2.7','2001:db8::7') or not allowed.fullmatch(scope['path']):
+            if not pair or pair.legacy not in ('192.0.2.7','2001:db8::7') or not re.fullmatch(paths.get(scope['method'],'(?!)'),scope['path']):
                 return await Response(status_code=403)(scope,receive,send)
         await app(scope,receive,send)
     return TransitionOrigin(limited,key)

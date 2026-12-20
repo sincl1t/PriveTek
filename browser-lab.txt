@@ -1,0 +1,4 @@
+Pillow==12.1.1
+python-multipart==0.0.20
+python-dotenv==1.2.1
+fpdf2==2.8.4
