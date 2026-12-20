@@ -26,6 +26,7 @@ _FAILURES = {
     'monitor_scan_failed=%s', 'account_cleanup_failed=%s',
 }
 _FIXED = {
+    'quota observation preflight verified',
     'report accepted', 'report submitted_to_mail_provider', 'report status_store_failed',
     'analytics_write_unavailable', 'Application startup complete.',
     'Waiting for application startup.', 'Shutting down', 'Application shutdown complete.',
@@ -61,6 +62,9 @@ def _diagnostic(record):
         return 'diagnostic redacted'
     if fmt in _FAILURES and len(args) == 1:
         return fmt % _choice(args[0], _ERRORS)
+    if (fmt == 'quota observation minute=%d ok=%d invalid=%d account=%d draft=%d visit=%d event=%d missing=%d conflict=%d errors=%d'
+            and len(args) == 10 and all(type(n) is int and 0 <= n <= 9999999 for n in args)):
+        return fmt % args
     if len(args) == 2:
         first, second = args
         if fmt == 'report stage=%s failed=%s':

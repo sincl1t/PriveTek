@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 from cryptography.fernet import InvalidToken
 import job_store
+import quota_observation
 from account_crypto import digest, email_key, password_matches, report_cipher
 
 
@@ -16,6 +17,7 @@ def now():
 def quota(items):
     """Independent committed counters: failures also consume quota across workers."""
     allowed = True
+    observation = None
     with job_store.connect() as db:
         for name, value, limit in sorted(items):
             key = digest('quota:' + name, value)
@@ -25,8 +27,11 @@ def quota(items):
                     THEN 1 ELSE privetek_account_limits.requests + 1 END,
                 window_start = CASE WHEN privetek_account_limits.window_start < CURRENT_TIMESTAMP - INTERVAL '1 hour'
                     THEN CURRENT_TIMESTAMP ELSE privetek_account_limits.window_start END
-                RETURNING requests''', (key,)).fetchone()
+                RETURNING requests,window_start''', (key,)).fetchone()
             allowed = allowed and row['requests'] <= limit
+            if name.endswith(':ip'):
+                observation = quota_observation.copy_window(db, name, value, row)
+    quota_observation.committed(observation)
     return allowed
 
 
