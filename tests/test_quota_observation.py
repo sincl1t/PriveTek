@@ -31,7 +31,7 @@ def clock(monkeypatch):
     monkeypatch.setattr(obs, 'EXPIRES', now + 9000)
     monkeypatch.setattr(obs, 'started', 0)
     monkeypatch.setattr(obs, 'last_log', -1)
-    monkeypatch.setattr(obs, 'counts', [0]*9)
+    monkeypatch.setattr(obs, 'counts', [0]*len(obs.counts))
     def signed(host=IP, start=now, stamp=now):
         part = struct.pack('!II32s', stamp, start, b'\x01'*32)
         return base64.urlsafe_b64encode(part+k.sign(obs.DOMAIN+part+host.encode())).decode()
@@ -58,8 +58,8 @@ def test_authenticated_source_and_strict_period(clock,monkeypatch):
     assert not obs.begin(request('broken'))
     assert not obs.begin(request(sign(start=now+10000)))
     assert obs.counts[1]==4
-    monkeypatch.setattr(obs,'time',SimpleNamespace(time=lambda:now+3900))
-    assert obs.begin(request(sign(stamp=now+3900))) is None
+    monkeypatch.setattr(obs,'time',SimpleNamespace(time=lambda:now+obs.DURATION))
+    assert obs.begin(request(sign(stamp=now+obs.DURATION))) is None
 
 
 def test_scheduled_start(clock):
@@ -99,7 +99,7 @@ def stats(name, value):
                           (digest('quota:'+name,value),)).fetchone()
 
 
-@pytest.mark.parametrize('name',['login:ip','draft:ip','analytics-visit:ip','analytics-event:ip'])
+@pytest.mark.parametrize('name',['login:ip','mfa-login:ip','mfa-email-send:ip','draft:ip','analytics-visit:ip','analytics-event:ip'])
 def test_window_including_denials(data,name,monkeypatch):
     now,sign=data
     items=[(name,IP,2),('action:global','all',50)]
@@ -110,8 +110,8 @@ def test_window_including_denials(data,name,monkeypatch):
     assert not account_store.quota(items)
     assert stats(name,TAG)==stats(name,IP)==dict(requests=3,window_start=first['window_start'])
     assert stats('action:global','all')['requests']==3
-    assert sum(obs.counts[2:6])==2
-    monkeypatch.setattr(obs,'time',SimpleNamespace(time=lambda:now+3900))
+    assert obs.counts[obs.groups[name]]==2
+    monkeypatch.setattr(obs,'time',SimpleNamespace(time=lambda:now+obs.DURATION))
     assert not account_store.quota(items)
     assert stats(name,TAG)['requests']==3 and stats(name,IP)['requests']==4
 
@@ -129,7 +129,7 @@ def test_parallel_and_gap_never_rewrites_legacy(data):
     assert not account_store.quota(items)
     assert not run(0)
     assert stats('draft:ip',TAG)['requests']==15 and stats('draft:ip',IP)['requests']==17
-    assert obs.counts[6:]==[1,1,0]
+    assert obs.counts[6:9]==[1,1,0]
 
 
 def test_shadow_sql_error_keeps_old_limit(data,monkeypatch):
@@ -159,3 +159,31 @@ def test_middleware_isolates_context(clock,monkeypatch):
     c.get('/account/start')
     assert seen[1:]==[('testclient',TAG,now),None]
     assert obs.current.get() is None
+
+
+def test_success_diagnostics_require_signed_request(clock):
+    now,sign=clock
+    req=request(sign())
+    pair=obs.begin(req)
+    for (method,path),index in obs.responses.items():
+        req.scope.update(method=method,path=path)
+        req=Request(req.scope)
+        obs.current.set(None)
+        obs.response(req,200)
+        obs.current.set(pair)
+        obs.response(req,401)
+        assert not obs.counts[index]
+        obs.response(req,200)
+        assert obs.counts[index]==1
+
+
+def test_unsigned_request_cannot_seed_shadow_or_bypass_legacy(data):
+    now,sign=data
+    obs.begin(request(sign()))
+    obs.current.set(obs.begin(request('')))
+    items=[('login:ip',IP,1)]
+    assert account_store.quota(items)
+    assert not account_store.quota(items)
+    assert stats('login:ip',IP)['requests']==2
+    assert stats('login:ip',TAG) is None
+    assert obs.counts[6]==2 and obs.counts[1]==1

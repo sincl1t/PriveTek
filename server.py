@@ -72,7 +72,9 @@ app.include_router(guest_router)
 async def protect_account_responses(request, call_next):
     token = quota_observation.current.set(quota_observation.begin(request))
     try:
-        return await protected_response(request, call_next)
+        response = await protected_response(request, call_next)
+        quota_observation.response(request, response.status_code)
+        return response
     finally:
         quota_observation.current.reset(token)
         quota_observation.report()
