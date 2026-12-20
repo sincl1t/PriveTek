@@ -167,3 +167,55 @@ def test_parallel_switch(database):
         change.result()
         assert sum(t.result() for t in first+last)==5
     assert stats('login:ip',TAG)['requests']==40
+
+
+@pytest.mark.parametrize('expires_first', ['ipv4', 'mapped'])
+def test_alias_windows_survive_private_and_expire_separately(database,expires_first):
+    mapped='::ffff:'+IP
+    pair=gate.VerifiedPair(TAG,mapped)
+    def charge(source):
+        return account_store.quota([('login:ip',source,30)])
+    for source in (IP,mapped):
+        for _ in range(14):
+            assert charge(source)
+    with job_store.connect() as db:
+        db.execute("""UPDATE privetek_account_limits
+                      SET window_start=now()-interval '31 minutes' WHERE key=%s""",
+                   (digest('quota:login:ip',IP if expires_first=='ipv4' else mapped),))
+    assert charge(PAIR) and charge(pair)
+    assert not charge(PAIR)
+    assert stats('login:ip',IP)==stats('login:ip',TAG)
+    assert stats('login:ip',mapped)==stats('login:ip',TAG+':mapped')
+    eligible()
+    flip()
+    assert not charge(gate.VerifiedPair(TAG))
+    # Even after removing the temporary transition middleware, the sibling
+    # remains authoritative until the end of its original window.
+    assert not charge(TAG)
+    assert charge('edge-v1-'+'8'*64)
+    with job_store.connect() as db:
+        db.execute("""UPDATE privetek_account_limits SET window_start=now()-interval '61 minutes'
+                      WHERE window_start < now()-interval '30 minutes'""")
+    assert charge(TAG)
+    assert stats('login:ip',TAG)['requests']==(1 if expires_first=='ipv4' else 19)
+    assert stats('login:ip',TAG+':mapped')['requests']==15
+
+
+def test_concurrent_aliases_cannot_double_allowance(database):
+    mapped=gate.VerifiedPair(TAG,'::ffff:'+IP)
+    def charge(i):
+        return account_store.quota([('login:ip',PAIR if i%2 else mapped,30)])
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert sum(pool.map(charge,range(40)))==30
+    for key in (IP,'::ffff:'+IP,TAG,TAG+':mapped'):
+        assert stats('login:ip',key)['requests']==20
+
+
+def test_single_mapped_source_remains_limited_after_switch(database):
+    mapped=gate.VerifiedPair(TAG,'::ffff:'+IP)
+    assert account_store.quota([('login:ip',mapped,1)])
+    eligible()
+    flip()
+    assert not account_store.quota([('login:ip',gate.VerifiedPair(TAG),1)])
+    assert not account_store.quota([('login:ip',TAG,1)])
+    assert stats('login:ip',TAG+':mapped')['requests']==1

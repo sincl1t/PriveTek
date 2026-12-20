@@ -38,6 +38,35 @@ def source(request):
     return pair
 
 
+def _slot(name, tag, mapped=False):
+    return digest('quota:' + name, tag + (':mapped' if mapped else ''))
+
+
+def _mapped(address):
+    return getattr(ipaddress.ip_address(address), 'ipv4_mapped', None) is not None
+
+
+def _serialize(db, primary):
+    # One lock per canonical source/action, including concurrent aliases.
+    number = int.from_bytes(bytes.fromhex(primary[:16]), 'big', signed=True)
+    db.execute('SELECT pg_advisory_xact_lock(%s::bigint)', (number,))
+
+
+def remaining(db, slot):
+    if slot is None:
+        return 0
+    result = db.execute('''SELECT requests FROM privetek_account_limits
+        WHERE key=%s AND window_start >= CURRENT_TIMESTAMP - INTERVAL '1 hour' ''',
+        (slot,)).fetchone()
+    return result['requests'] if result else 0
+
+
+def tagged_keys(db, name, tag):
+    primary = _slot(name, tag)
+    _serialize(db, primary)
+    return primary, None, _slot(name, tag, True)
+
+
 def keys(db, name, pair):
     if not name.endswith(':ip'):
         raise CutoverBlocked('wrong counter type')
@@ -46,12 +75,16 @@ def keys(db, name, pair):
                         WHERE singleton = TRUE FOR SHARE''').fetchone()
     if not row:
         raise CutoverBlocked('missing transition state')
-    target = digest('quota:' + name, pair.tag)
     if row['phase'] == 'private':
-        return target, None
+        return tagged_keys(db, name, pair.tag)
     if row['phase'] != 'mirror' or pair.legacy is None:
         raise CutoverBlocked('old source required during overlap')
-    return digest('quota:' + name, pair.legacy), target
+    # Two distinct legacy windows can map to a single tag. Keep their clocks
+    # separate and enforce the sum. Never overwrite one copy with the other.
+    _serialize(db, _slot(name, pair.tag))
+    mapped = _mapped(pair.legacy)
+    return (digest('quota:' + name, pair.legacy), _slot(name, pair.tag, mapped),
+            _slot(name, pair.tag, not mapped))
 
 
 def mirror(db, target, row):

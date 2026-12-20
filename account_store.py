@@ -19,9 +19,11 @@ def quota(items):
     allowed = True
     with job_store.connect() as db:
         for name, value, limit in sorted(items):
-            shadow = None
+            shadow = sibling = None
             if isinstance(value, edge_cutover.VerifiedPair):
-                key, shadow = edge_cutover.keys(db, name, value)
+                key, shadow, sibling = edge_cutover.keys(db, name, value)
+            elif name.endswith(':ip') and isinstance(value, str) and value.startswith('edge-v1-'):
+                key, shadow, sibling = edge_cutover.tagged_keys(db, name, value)
             else:
                 key = digest('quota:' + name, value)
             row = db.execute('''INSERT INTO privetek_account_limits (key) VALUES (%s)
@@ -33,7 +35,8 @@ def quota(items):
                 RETURNING requests,window_start''', (key,)).fetchone()
             if shadow is not None:
                 edge_cutover.mirror(db, shadow, row)
-            allowed = allowed and row['requests'] <= limit
+            total = row['requests'] + edge_cutover.remaining(db, sibling)
+            allowed = allowed and total <= limit
     return allowed
 
 
