@@ -13,6 +13,7 @@ import account_crypto as crypto
 import account_store as store
 import email_sender
 import acquisition
+import edge_cutover
 
 router = APIRouter()
 COOKIE = '__Host-privetek_session'
@@ -69,7 +70,7 @@ def address(data):
 
 def quota(request, email, action, per_email=5):
     # Never trust client-supplied X-Forwarded-For. Configure trusted proxy at uvicorn.
-    ip = request.client.host if request.client else 'unknown'
+    ip = edge_cutover.source(request)
     if not store.quota([(action + ':email', email, per_email),
                         (action + ':ip', ip, 30), ('account:global', 'all', 300)]):
         raise HTTPException(429, 'Слишком много попыток. Повторите через час', headers={'Retry-After': '3600'})
@@ -711,7 +712,7 @@ async def analytics_event(request: Request):
     key = acquisition.visitor(request)
     if not key:
         return result({'accepted': False})
-    ip = request.client.host if request.client else 'unknown'
+    ip = edge_cutover.source(request)
     allowed = await run_in_threadpool(store.quota, [('analytics-event:visitor', key, 120),
         ('analytics-event:ip', ip, 1000), ('analytics-event:global', 'all', 10000)])
     if not allowed:

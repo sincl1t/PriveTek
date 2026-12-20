@@ -74,6 +74,9 @@ async def reject(status, scope, receive, send):
 
 
 class Gateway:
+    def seal(self, scope, tag, request_binding):
+        return self.box.encrypt(tag + request_binding)
+
     def __init__(self, base, ip_key, transport_key, transport=None):
         # Pilot cannot be pointed at production or a client-selected upstream.
         if base != 'http://127.0.0.1:8767' or ip_key == transport_key:
@@ -106,7 +109,7 @@ class Gateway:
             if url.raw_path != target or url.host != self.base.host:
                 raise ValueError('invalid target')
             body = await payload(scope, receive)
-            proof = self.box.encrypt(tag + binding(scope, headers, body))
+            proof = self.seal(scope, tag, binding(scope, headers, body))
             # Direct transport avoids a shared cookie jar, default UA and redirect following.
             req = httpx.Request(scope['method'], url, content=body,
                                 headers=headers + [(PROOF, proof)],
@@ -138,6 +141,13 @@ class ProtectedOrigin:
         self.app = app
         self.box = Fernet(transport_key)
 
+    def verified_scope(self, scope, data, request_binding):
+        if len(data) != 64 or not hmac.compare_digest(data[32:], request_binding):
+            raise InvalidToken
+        return dict(scope, client=('edge-v1-' + data[:32].hex(), 0), scheme='https',
+                    headers=[(k, v) for k, v in scope['headers']
+                             if k.lower() in FORWARD | {b'host', b'content-length'}])
+
     async def __call__(self, scope, receive, send):
         if scope['type'] == 'lifespan':
             return await self.app(scope, receive, send)
@@ -153,8 +163,7 @@ class ProtectedOrigin:
             data = self.box.decrypt(proof, ttl=TTL)
             headers = safe_headers(scope)
             body = await payload(scope, receive)
-            if len(data) != 64 or not hmac.compare_digest(data[32:], binding(scope, headers, body)):
-                raise InvalidToken
+            forwarded = self.verified_scope(scope, data, binding(scope, headers, body))
         except ClientDisconnect:
             return
         except OverflowError:
@@ -164,9 +173,6 @@ class ProtectedOrigin:
 
         # The existing four quota sites consume request.client.host. The tag is never
         # converted to an IP. PostgreSQL stores only the existing per-action digest.
-        forwarded = dict(scope, client=('edge-v1-' + data[:32].hex(), 0), scheme='https',
-                         headers=[(k, v) for k, v in scope['headers']
-                                  if k.lower() in FORWARD | {b'host', b'content-length'}])
         pending = True
 
         async def replay_body():

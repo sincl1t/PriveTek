@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 import account_crypto as crypto
 import account_store
+import edge_cutover
 from account_routes import HEADERS, ready, origin, result
 
 router=APIRouter()
@@ -72,7 +73,7 @@ def save(values,request):
         email=mailbox(str(submission.Email)).casefold()
     except (ValueError,TypeError,ValidationError):
         return render(values,'Проверьте email, номер с кодом страны и username без ссылок. Данные остались в форме.',422,False)
-    ip=request.client.host if request.client else 'unknown'
+    ip=edge_cutover.source(request)
     if not account_store.quota([('draft:ip',ip,100),('draft:email',email,10),('draft:global','all',1000)]):
         return render(values,'Слишком много попыток. Повторите позже.',429,False)
     data=dict(purpose='guest-order-v1',id=uuid4().hex,name=submission.Name,email=email,

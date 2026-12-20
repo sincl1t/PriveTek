@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 from cryptography.fernet import InvalidToken
 import job_store
+import edge_cutover
 from account_crypto import digest, email_key, password_matches, report_cipher
 
 
@@ -18,14 +19,20 @@ def quota(items):
     allowed = True
     with job_store.connect() as db:
         for name, value, limit in sorted(items):
-            key = digest('quota:' + name, value)
+            shadow = None
+            if isinstance(value, edge_cutover.VerifiedPair):
+                key, shadow = edge_cutover.keys(db, name, value)
+            else:
+                key = digest('quota:' + name, value)
             row = db.execute('''INSERT INTO privetek_account_limits (key) VALUES (%s)
                 ON CONFLICT (key) DO UPDATE SET
                 requests = CASE WHEN privetek_account_limits.window_start < CURRENT_TIMESTAMP - INTERVAL '1 hour'
                     THEN 1 ELSE privetek_account_limits.requests + 1 END,
                 window_start = CASE WHEN privetek_account_limits.window_start < CURRENT_TIMESTAMP - INTERVAL '1 hour'
                     THEN CURRENT_TIMESTAMP ELSE privetek_account_limits.window_start END
-                RETURNING requests''', (key,)).fetchone()
+                RETURNING requests,window_start''', (key,)).fetchone()
+            if shadow is not None:
+                edge_cutover.mirror(db, shadow, row)
             allowed = allowed and row['requests'] <= limit
     return allowed
 

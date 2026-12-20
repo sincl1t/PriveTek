@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timezone
 import account_crypto as crypto
 import job_store
+import edge_cutover
 
 COOKIE = '__Host-privetek_visit'
 SOURCES = {'telegram', 'vk', 'interview', 'ads', 'newsletter', 'partner', 'organic'}
@@ -78,7 +79,7 @@ def visit(request):
     existing = visitor(request)
     with job_store.connect() as db:
         import account_store
-        ip = request.client.host if request.client else 'unknown'
+        ip = edge_cutover.source(request)
         if not account_store.quota([('analytics-visit:ip', ip, 300), ('analytics-visit:global', 'all', 10000)]):
             return None
         if existing and db.execute('SELECT id FROM privetek_analytics_visitors WHERE id=%s', (existing,)).fetchone():
