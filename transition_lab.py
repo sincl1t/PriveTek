@@ -129,7 +129,7 @@ def prepare(key,fixture):
 if __name__=='__main__':
     if os.getenv('RENDER_SERVICE_NAME')!='privetek-transition-qa-1220':
         raise RuntimeError('wrong target')
-    from pgserver import POSTGRES_BIN_PATH
+    from pgserver._commands import POSTGRES_BIN_PATH
     configure_logging()
     key=os.environ.pop('LAB_TRANSPORT_KEY').encode()
     fixture=os.environ.pop('LAB_FIXTURE_KEY').encode()
