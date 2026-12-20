@@ -210,7 +210,7 @@ $('forgot').onclick = () => { if (!authBusy) switchMode('forgot'); };
 $('back-login').onclick = () => { if (!authBusy) switchMode('login'); };
 $('show-password').onclick = () => { const hidden = $('password').type === 'password'; $('password').type = hidden ? 'text' : 'password'; $('show-password').textContent = hidden ? 'Скрыть' : 'Показать'; $('show-password').setAttribute('aria-label',hidden ? 'Скрыть пароль' : 'Показать пароль'); };
 $('auth-form').onsubmit = async event => {
-  event.preventDefault(); if (authBusy) return; authBusy = true; $('auth-submit').disabled = true; message('auth-message','');
+  event.preventDefault(); if (authBusy || $('auth-view').hasAttribute('inert')) return; authBusy = true; $('auth-submit').disabled = true; message('auth-message','');
   const current = mode;
   try {
     const path = {login:'login',register:'register',verify:'verify',forgot:'forgot-password',reset:'reset-password',mfa:'mfa-verify'}[current];
@@ -788,4 +788,8 @@ async function bootstrap() {
   const entry=location.pathname==='/account/register'?'register':'login';
   try {await openDashboard();} catch(error) {switchMode(entry);signedOut();if(error.status!==401)message('auth-message',error.message,true);}
 }
-bootstrap();
+bootstrap().then(() => {
+  $('auth-view').removeAttribute('inert');
+  $('auth-view').removeAttribute('aria-busy');
+  $('auth-submit').disabled = false;
+});
