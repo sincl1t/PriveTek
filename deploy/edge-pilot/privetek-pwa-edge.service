@@ -1,0 +1,29 @@
+[Unit]
+Description=PriveTek synthetic PWA privacy gateway
+After=privetek-pwa.service
+Wants=privetek-pwa.service
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/privetek-pwa
+LoadCredential=edge-source:/etc/privetek-pwa-edge/edge-source
+LoadCredential=edge-transport:/etc/privetek-pwa-edge/edge-transport
+ExecStart=/opt/privetek-pwa/venv/bin/uvicorn private_edge:staging_gateway --factory --host 127.0.0.1 --port 8766 --no-proxy-headers --no-access-log --no-server-header --ws none --limit-concurrency 48 --log-level warning
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+LimitCORE=0
+MemoryMax=128M
+CPUQuota=30%
+TasksMax=32
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target
