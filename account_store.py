@@ -7,6 +7,7 @@ from uuid import uuid4
 from cryptography.fernet import InvalidToken
 import job_store
 import quota_observation
+import edge_cutover
 from account_crypto import digest, email_key, password_matches, report_cipher
 
 
@@ -20,7 +21,11 @@ def quota(items):
     observation = None
     with job_store.connect() as db:
         for name, value, limit in sorted(items):
-            key = digest('quota:' + name, value)
+            shadow = sibling = None
+            if name.endswith(':ip'):
+                key, shadow, sibling = edge_cutover.keys(db, name, value)
+            else:
+                key = digest('quota:' + name, value)
             row = db.execute('''INSERT INTO privetek_account_limits (key) VALUES (%s)
                 ON CONFLICT (key) DO UPDATE SET
                 requests = CASE WHEN privetek_account_limits.window_start < CURRENT_TIMESTAMP - INTERVAL '1 hour'
@@ -28,9 +33,12 @@ def quota(items):
                 window_start = CASE WHEN privetek_account_limits.window_start < CURRENT_TIMESTAMP - INTERVAL '1 hour'
                     THEN CURRENT_TIMESTAMP ELSE privetek_account_limits.window_start END
                 RETURNING requests,window_start''', (key,)).fetchone()
-            allowed = allowed and row['requests'] <= limit
-            if name.endswith(':ip'):
+            if shadow is not None:
+                edge_cutover.mirror(db, shadow, row)
+            elif name.endswith(':ip') and isinstance(value, str):
                 observation = quota_observation.copy_window(db, name, value, row)
+            total = row['requests'] + edge_cutover.remaining(db, sibling)
+            allowed = allowed and total <= limit
     quota_observation.committed(observation)
     return allowed
 
