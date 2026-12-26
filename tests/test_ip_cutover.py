@@ -364,3 +364,67 @@ def test_mirror_start_only_with_fresh_operator_instruction(route, monkeypatch):
     assert monitor.configuration() == (key, now+900)
     monkeypatch.delenv('RENDER_SERVICE_ID')
     assert monitor.configuration() is None
+
+
+def test_reviewed_startup_keeps_the_exact_window(database, route, monkeypatch, caplog):
+    import logging
+    import edge_private
+    import privacy_logging
+    make, kid = route
+    monkeypatch.setattr(edge_private, '_until', 0)
+    caplog.set_level(logging.INFO, logger='privetek')
+    run('mirror', kid)
+    run('start', kid)
+    assert make().post('/api/account/auth/login', json={'email':'owner@example.com'}).status_code == 401
+    elapsed()
+    with job_store.connect() as conn:
+        since = int(conn.execute('SELECT covered_since FROM privetek_edge_transition').fetchone()['covered_since'].timestamp())
+    key = os.environ['EDGE_QUOTA_VERIFY']
+    monkeypatch.setenv('EDGE_PRIVATE_REVIEWED', f'v1:{kid}:{key}:{since}:{int(time.time())+600}')
+    edge_private.activate_on_start()
+    assert 'edge private committed' in caplog.messages
+    assert make(b'P', peer='192.0.2.77').post('/api/account/auth/login', json={'email':'owner@example.com'}).status_code == 401
+    assert 'edge private action=login continued=1 allowed=1' in caplog.messages
+    record = logging.LogRecord('privetek', logging.INFO, '', 0,
+                               'edge private action=%s continued=%d allowed=%d',
+                               ('login', 1, 1), None)
+    assert privacy_logging._diagnostic(record) == record.getMessage()
+    record.args = (IP, 1, 1)
+    assert privacy_logging._diagnostic(record) == 'diagnostic redacted'
+    assert stats('login:ip', IP)['requests'] == 1
+    assert stats('login:email', 'owner@example.com')['requests'] == 2
+    assert stats('account:global', 'all')['requests'] == 2
+    edge_private.activate_on_start()
+    assert caplog.messages.count('edge private committed') == 1
+
+
+@pytest.mark.parametrize('bad', ['review', 'key', 'verifier', 'expired', 'long', 'early',
+                                 'service', 'mirror', 'empty', 'malformed', 'invalidated'])
+def test_private_review_fails_closed(database, route, monkeypatch, bad):
+    import edge_private
+    _, kid = route
+    run('mirror', kid)
+    run('start', kid)
+    elapsed(64 if bad == 'early' else 66)
+    with job_store.connect() as conn:
+        since = int(conn.execute('SELECT covered_since FROM privetek_edge_transition').fetchone()['covered_since'].timestamp())
+    key = os.environ['EDGE_QUOTA_VERIFY']
+    if bad == 'invalidated':
+        run('invalidate', kid)
+    if bad == 'review':
+        since -= 10
+    if bad == 'key':
+        kid = 'e' * 64
+    if bad == 'verifier':
+        key = 'f' * 64
+    if bad == 'service':
+        monkeypatch.delenv('RENDER_SERVICE_ID')
+    if bad == 'mirror':
+        monkeypatch.setenv('EDGE_MIRROR_RUN', 'other')
+    deadline = int(time.time()) + {'expired':-1, 'long':1200}.get(bad, 600)
+    value = f'v1:{kid}:{key}:{since}:{deadline}'
+    monkeypatch.setenv('EDGE_PRIVATE_REVIEWED', {'empty':'','malformed':'bad'}.get(bad, value))
+    edge_private.activate_on_start()
+    assert not edge_private._until
+    with job_store.connect() as conn:
+        assert conn.execute('SELECT phase FROM privetek_edge_transition').fetchone()['phase'] == 'mirror'

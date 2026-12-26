@@ -24,6 +24,7 @@ import acquisition
 import account_crypto
 import quota_observation
 import mirror_run
+import edge_private
 from timeweb_ingress import TimewebIngress
 import discovery
 from account_routes import router as account_router
@@ -41,6 +42,8 @@ async def lifespan(app):
     await run_in_threadpool(job_store.initialize)
     if os.getenv('RENDER') == 'true':
         threading.Thread(target=discovery.startup_probe, daemon=True, name='discovery-probe').start()
+    if os.getenv('EDGE_PRIVATE_REVIEWED'):
+        await run_in_threadpool(edge_private.activate_on_start)
     command = mirror_run.configuration()
     monitor_task = asyncio.create_task(mirror_run.observe(*command)) if command else None
     cleanup_task = None

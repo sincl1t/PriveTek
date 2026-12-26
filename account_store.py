@@ -9,6 +9,7 @@ import job_store
 import quota_observation
 import edge_cutover
 import mirror_run
+import edge_private
 from account_crypto import digest, email_key, password_matches, report_cipher
 
 
@@ -27,6 +28,7 @@ def quota(items):
 
 def _charge(items):
     evidence = None
+    private_proof = False
     allowed = True
     observation = None
     with job_store.connect() as db:
@@ -48,11 +50,14 @@ def _charge(items):
             elif name.endswith(':ip') and isinstance(value, str):
                 observation = quota_observation.copy_window(db, name, value, row)
             if name.endswith(':ip') and isinstance(value, edge_cutover.VerifiedPair):
+                private_proof = value.legacy is None and shadow is None
                 evidence = (name, shadow is not None, row['requests'])
             total = row['requests'] + edge_cutover.remaining(db, sibling)
             allowed = allowed and total <= limit
     if evidence:
         mirror_run.committed(*evidence,allowed)
+        if private_proof:
+            edge_private.observed(evidence[0], evidence[2], allowed)
     quota_observation.committed(observation)
     return allowed
 
