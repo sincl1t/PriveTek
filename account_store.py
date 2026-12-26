@@ -8,6 +8,7 @@ from cryptography.fernet import InvalidToken
 import job_store
 import quota_observation
 import edge_cutover
+import mirror_run
 from account_crypto import digest, email_key, password_matches, report_cipher
 
 
@@ -17,6 +18,15 @@ def now():
 
 def quota(items):
     """Independent committed counters: failures also consume quota across workers."""
+    try:
+        return _charge(items)
+    except Exception:
+        mirror_run.failed()
+        raise
+
+
+def _charge(items):
+    evidence = None
     allowed = True
     observation = None
     with job_store.connect() as db:
@@ -37,8 +47,12 @@ def quota(items):
                 edge_cutover.mirror(db, shadow, row)
             elif name.endswith(':ip') and isinstance(value, str):
                 observation = quota_observation.copy_window(db, name, value, row)
+            if name.endswith(':ip') and isinstance(value, edge_cutover.VerifiedPair):
+                evidence = (name, shadow is not None, row['requests'])
             total = row['requests'] + edge_cutover.remaining(db, sibling)
             allowed = allowed and total <= limit
+    if evidence:
+        mirror_run.committed(*evidence,allowed)
     quota_observation.committed(observation)
     return allowed
 

@@ -324,3 +324,43 @@ def test_salt_change_cannot_reset_limits(database, monkeypatch):
             run('activate')
     assert stats('login:ip', TAG)['requests'] == 1
     assert stats('account:global', 'all')['requests'] == 1
+
+
+def test_mirror_measurements_only_after_commit(database, route, monkeypatch):
+    import logging
+    import mirror_run as monitor
+    import privacy_logging
+    from test_guest_order import FIELDS
+
+    make, key = route
+    ev = monitor.Evidence(key)
+    monkeypatch.setattr(monitor, '_run', ev)
+    client = make()
+    for action in (None, 'mirror'):
+        if action:
+            assert monitor.step(key, action) is None
+        assert client.post('/account/start', data=FIELDS, headers={'DNT': '1'},
+                           follow_redirects=False).status_code == 303
+    assert monitor.step(key, 'start') in (0, 1)
+    assert ev.snapshot() == (2, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0)
+    args = (0, 0, *ev.snapshot())
+    record = logging.LogRecord('privetek', logging.INFO, '', 0, monitor.FORMAT, args, None)
+    assert privacy_logging._diagnostic(record) == monitor.FORMAT % args
+    record.args = (*args[:-1], IP)
+    assert IP not in privacy_logging._diagnostic(record)
+    assert make(age=90).get('/api/account/me').status_code == 403
+    assert ev.snapshot()[-1] == 1
+    assert monitor.step(key, 'invalidate') is None
+
+
+def test_mirror_start_only_with_fresh_operator_instruction(route, monkeypatch):
+    import mirror_run as monitor
+    _, key = route
+    now = int(time.time())
+    for value in ('', key, f'{key}:{now-1}', f'{key}:{now+4000}', f'private:{now+900}'):
+        monkeypatch.setenv('EDGE_MIRROR_RUN', value)
+        assert monitor.configuration() is None
+    monkeypatch.setenv('EDGE_MIRROR_RUN', f'{key}:{now+900}')
+    assert monitor.configuration() == (key, now+900)
+    monkeypatch.delenv('RENDER_SERVICE_ID')
+    assert monitor.configuration() is None

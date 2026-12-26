@@ -8,6 +8,7 @@ from cryptography.exceptions import InvalidSignature
 from starlette.responses import PlainTextResponse
 
 import edge_proof
+import mirror_run
 from edge_cutover import CutoverBlocked
 
 HEADER = b'x-privetek-ingress'
@@ -63,7 +64,9 @@ class TimewebIngress:
         if not health(scope):
             try:
                 scope = edge_proof.apply(scope)
+                mirror_run.verified(scope.get("privetek.verified_pair"))
             except (ValueError, KeyError, TypeError, IndexError, InvalidSignature, CutoverBlocked):
+                mirror_run.failed()
                 if scope['type'] == 'websocket':
                     return await send({'type': 'websocket.close', 'code': 1008})
                 return await PlainTextResponse(
