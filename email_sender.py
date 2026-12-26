@@ -185,7 +185,7 @@ def send_account_code(to_email, code, purpose):
 def send_monitor_notice(to_email):
     """Opt-in monitor notice only. No findings or identifiers in the message; no retries."""
     provider=validate_settings();recipient=mailbox(to_email)
-    origin=os.getenv('ACCOUNT_ORIGIN','https://privetek.onrender.com')
+    origin=os.getenv('ACCOUNT_ORIGIN','https://lk.privetek.ru')
     subject='PriveTek: мониторинг обнаружил новые сведения'
     text=('Мониторинг впервые обнаружил сведения, которых не было в предыдущих наблюдениях. '
           'Это не означает, что аккаунт или утечка возникли только что.\n\n'

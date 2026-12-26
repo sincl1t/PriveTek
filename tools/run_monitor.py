@@ -6,7 +6,7 @@ import sys
 import time
 import urllib.request
 
-URL='https://privetek.onrender.com/api/internal/monitor/tick'
+URL='https://lk.privetek.ru/api/internal/monitor/tick'
 
 
 def main(check=False):
