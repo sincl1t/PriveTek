@@ -13,10 +13,10 @@ from account_crypto import digest
 
 # Verification only. The one-off signing key and source HMAC never leave Timeweb.
 PUBLIC = Ed25519PublicKey.from_public_bytes(bytes.fromhex(
-    '76502b698f3bfff64bbf705d2506cd0f1523932d5b4ea599e8e99d2bfc027ef0'))
-DOMAIN = b'privetek/observe/78\0'
-DURATION = 12 * 60
-EXPIRES = 1797876000
+    '4656b34d253804f4901153de7cf0182cd22a3ef67638c1db9574a5f1f346fdde'))
+DOMAIN = b'privetek/observe/79\0'
+DURATION = 25 * 60
+EXPIRES = 1798301700
 HEADER = 'x-privetek-observation'
 current = ContextVar('observation', default=None)
 lock = threading.Lock()
