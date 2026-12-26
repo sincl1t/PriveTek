@@ -1,0 +1,25 @@
+[Unit]
+Description=PriveTek local source signer
+After=local-fs.target
+[Service]
+DynamicUser=yes
+Group=www-data
+RuntimeDirectory=privetek-quota
+RuntimeDirectoryMode=0750
+LoadCredential=source:/etc/privetek-quota-v1/source
+LoadCredential=sign:/etc/privetek-quota-v1/sign
+ExecStart=/usr/bin/python3 -IB /opt/privetek-quota/signer.py
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+LimitCORE=0
+MemoryMax=96M
+UMask=0077
+Restart=on-failure
+RestartSec=2
+[Install]
+WantedBy=multi-user.target

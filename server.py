@@ -23,6 +23,7 @@ import job_store
 import acquisition
 import account_crypto
 import quota_observation
+import mirror_run
 from timeweb_ingress import TimewebIngress
 import discovery
 from account_routes import router as account_router
@@ -40,12 +41,17 @@ async def lifespan(app):
     await run_in_threadpool(job_store.initialize)
     if os.getenv('RENDER') == 'true':
         threading.Thread(target=discovery.startup_probe, daemon=True, name='discovery-probe').start()
+    command = mirror_run.configuration()
+    monitor_task = asyncio.create_task(mirror_run.observe(*command)) if command else None
     cleanup_task = None
     if account_crypto.enabled():
         cleanup_task = asyncio.create_task(account_cleanup_loop())
     try:
         yield
     finally:
+        if monitor_task:
+            monitor_task.cancel()
+            await asyncio.gather(monitor_task,return_exceptions=True)
         if cleanup_task:
             cleanup_task.cancel()
             try:

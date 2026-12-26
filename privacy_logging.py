@@ -26,6 +26,7 @@ _FAILURES = {
     'monitor_scan_failed=%s', 'account_cleanup_failed=%s',
 }
 _FIXED = {
+    'edge mirror ready', 'edge mirror complete', 'edge mirror interrupted', 'edge mirror review required',
     'quota observation preflight verified',
     'report accepted', 'report submitted_to_mail_provider', 'report status_store_failed',
     'analytics_write_unavailable', 'Application startup complete.',
@@ -62,6 +63,10 @@ def _diagnostic(record):
         return 'diagnostic redacted'
     if fmt in _FAILURES and len(args) == 1:
         return fmt % _choice(args[0], _ERRORS)
+    if (fmt == ('edge mirror tick=%d seconds=%d verified=%d prior=%d pairs=%d continued=%d '
+                'first=%d drafts=%d visits=%d events=%d account=%d limited=%d errors=%d')
+            and len(args)==13 and all(type(n) is int and 0 <= n <= 9999999 for n in args)):
+        return fmt % args
     if (fmt == 'quota observation minute=%d ok=%d invalid=%d account=%d draft=%d visit=%d event=%d missing=%d conflict=%d errors=%d login=%d mfa=%d send=%d login_ok=%d mfa_ok=%d me_ok=%d'
             and len(args) == 16 and all(type(n) is int and 0 <= n <= 9999999 for n in args)):
         return fmt % args
