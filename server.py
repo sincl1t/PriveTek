@@ -23,6 +23,7 @@ import job_store
 import acquisition
 import account_crypto
 import quota_observation
+from timeweb_ingress import TimewebIngress
 import discovery
 from account_routes import router as account_router
 from monitor_routes import router as monitor_router
@@ -78,6 +79,10 @@ async def protect_account_responses(request, call_next):
     finally:
         quota_observation.current.reset(token)
         quota_observation.report()
+
+
+# Run before quota observation, analytics, authentication and parsing request bodies.
+app.add_middleware(TimewebIngress)
 
 
 async def protected_response(request, call_next):
